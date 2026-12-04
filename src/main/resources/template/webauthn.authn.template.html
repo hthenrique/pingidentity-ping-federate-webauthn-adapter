@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>$rpName - Autenticação WebAuthn / Passkey</title>
+    <style nonce="$cspNonce">
+        :root {
+            --bg-gradient-start: #0f172a;
+            --bg-gradient-end: #1e293b;
+            --card-bg: #ffffff;
+            --text-primary: #0f172a;
+            --text-secondary: #475569;
+            --accent: #2563eb;
+            --accent-hover: #1d4ed8;
+            --secondary-bg: #f1f5f9;
+            --secondary-hover: #e2e8f0;
+            --danger-bg: #fef2f2;
+            --danger-border: #fecaca;
+            --danger-text: #b91c1c;
+            --info-bg: #eff6ff;
+            --info-border: #bfdbfe;
+            --info-text: #1e40af;
+            --border-color: #cbd5e1;
+        }
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: linear-gradient(135deg, var(--bg-gradient-start), var(--bg-gradient-end));
+            color: var(--text-primary);
+        }
+        .card {
+            width: 100%;
+            max-width: 440px;
+            background: var(--card-bg);
+            border-radius: 14px;
+            padding: 2rem;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+        }
+        .badge {
+            display: inline-block;
+            padding: 0.25rem 0.7rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            letter-spacing: 0.03em;
+            background: var(--info-bg);
+            color: var(--info-text);
+            margin-bottom: 0.75rem;
+        }
+        h1 {
+            margin: 0 0 0.5rem 0;
+            font-size: 1.35rem;
+            font-weight: 700;
+        }
+        p.subtitle {
+            margin: 0 0 1.25rem 0;
+            font-size: 0.92rem;
+            line-height: 1.45;
+            color: var(--text-secondary);
+        }
+        .user-pill {
+            display: inline-block;
+            margin-bottom: 1.25rem;
+            padding: 0.35rem 0.75rem;
+            background: var(--secondary-bg);
+            border-radius: 8px;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+        .status-box {
+            display: none;
+            padding: 0.8rem 1rem;
+            border-radius: 8px;
+            font-size: 0.88rem;
+            line-height: 1.4;
+            margin-bottom: 1rem;
+            border: 1px solid transparent;
+        }
+        .status-box.visible {
+            display: block;
+        }
+        .status-box.error {
+            background: var(--danger-bg);
+            border-color: var(--danger-border);
+            color: var(--danger-text);
+        }
+        .status-box.info {
+            background: var(--info-bg);
+            border-color: var(--info-border);
+            color: var(--info-text);
+        }
+        .field-group {
+            margin-bottom: 1rem;
+        }
+        label {
+            display: block;
+            font-size: 0.85rem;
+            font-weight: 600;
+            margin-bottom: 0.4rem;
+            color: var(--text-primary);
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 0.7rem 0.85rem;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            font-size: 0.95rem;
+            outline: none;
+        }
+        input[type="text"]:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+        .btn {
+            width: 100%;
+            padding: 0.78rem 1rem;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.15s ease, opacity 0.15s ease;
+            margin-bottom: 0.65rem;
+        }
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .btn-primary {
+            background: var(--accent);
+            color: #ffffff;
+        }
+        .btn-primary:hover:not(:disabled) {
+            background: var(--accent-hover);
+        }
+        .btn-secondary {
+            background: var(--secondary-bg);
+            color: var(--text-primary);
+        }
+        .btn-secondary:hover:not(:disabled) {
+            background: var(--secondary-hover);
+        }
+        .divider {
+            text-align: center;
+            margin: 0.9rem 0;
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+        }
+    </style>
+</head>
+<body data-ceremony-mode="$ceremonyMode">
+    <main class="card">
+        <span class="badge">$rpName &bull; FIDO2 / WebAuthn</span>
+
+        #if($ceremonyMode == "register")
+            <h1>Registrar Passkey / Chave FIDO2</h1>
+            <p class="subtitle">Confirme sua biometria (Touch ID / Windows Hello) ou toque sua chave de segurança USB/NFC para vincular ao seu perfil.</p>
+        #elseif($ceremonyMode == "authenticate")
+            <h1>Verificação com Passkey</h1>
+            <p class="subtitle">Use sua Passkey ou chave de segurança FIDO2 para concluir a autenticação no PingFederate.</p>
+        #else
+            <h1>Entrar no $rpName</h1>
+            <p class="subtitle">Informe seu usuário para continuar ou autentique diretamente usando uma Passkey salva no dispositivo.</p>
+        #end
+
+        #if($hasUsername)
+            <div class="user-pill">Conta: $maskedUsername</div>
+        #end
+
+        <div id="server-error" class="status-box error #if($hasError)visible#end">$errorMessage</div>
+        <div id="client-status" class="status-box info"></div>
+
+        <form id="webauthn-form" method="POST" action="$resumePath" autocomplete="off">
+            <input type="hidden" name="pf.webauthn.csrf" value="$csrfToken">
+            <input type="hidden" id="pf-action" name="pf.webauthn.action" value="">
+            <input type="hidden" id="pf-credential" name="pf.webauthn.credential" value="">
+
+            #if($ceremonyMode == "identify")
+                <div class="field-group">
+                    <label for="pf-username">Usuário</label>
+                    <input type="text" id="pf-username" name="pf.webauthn.username" maxlength="128" autocomplete="username webauthn" placeholder="Ex.: user.0">
+                </div>
+                <button type="button" id="btn-submit-user" class="btn btn-primary">Continuar com Usuário</button>
+
+                #if($allowPasswordless)
+                    <div class="divider">ou sem digitar usuário</div>
+                    <button type="button" id="btn-start-passkey" class="btn btn-secondary">Entrar direto com Passkey</button>
+                #end
+            #elseif($ceremonyMode == "register")
+                <div class="field-group">
+                    <label for="pf-nickname">Nome do Dispositivo (opcional)</label>
+                    <input type="text" id="pf-nickname" name="pf.webauthn.nickname" maxlength="64" value="Minha Passkey" placeholder="Ex.: YubiKey / Notebook">
+                </div>
+                <button type="button" id="btn-trigger-webauthn" class="btn btn-primary">Registrar Chave Agora</button>
+            #elseif($ceremonyMode == "authenticate")
+                <button type="button" id="btn-trigger-webauthn" class="btn btn-primary">Autenticar com Passkey / Chave</button>
+                #if($canRegisterAdditionalKey)
+                    <button type="button" id="btn-add-key" class="btn btn-secondary">Registrar Nova Chave de Segurança</button>
+                #end
+            #end
+
+            <button type="button" id="btn-cancel" class="btn btn-secondary">Cancelar</button>
+        </form>
+    </main>
+
+    <script type="application/json" id="webauthn-options">$webauthnOptionsJson</script>
+
+    <script nonce="$cspNonce">
+        (function () {
+            "use strict";
+
+            var mode = document.body.getAttribute("data-ceremony-mode") || "identify";
+            var form = document.getElementById("webauthn-form");
+            var actionInput = document.getElementById("pf-action");
+            var credentialInput = document.getElementById("pf-credential");
+            var statusBox = document.getElementById("client-status");
+            var serverErrorBox = document.getElementById("server-error");
+
+            function setStatus(message, isError) {
+                if (serverErrorBox) {
+                    serverErrorBox.classList.remove("visible");
+                }
+                statusBox.textContent = message;
+                statusBox.classList.remove("info", "error");
+                statusBox.classList.add("visible", isError ? "error" : "info");
+            }
+
+            function submitAction(actionName) {
+                actionInput.value = actionName;
+                form.submit();
+            }
+
+            function base64UrlToUint8Array(base64Url) {
+                var padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
+                var base64 = (base64Url + padding).replace(/-/g, "+").replace(/_/g, "/");
+                var rawData = window.atob(base64);
+                var outputArray = new Uint8Array(rawData.length);
+                for (var i = 0; i < rawData.length; ++i) {
+                    outputArray[i] = rawData.charCodeAt(i);
+                }
+                return outputArray;
+            }
+
+            function bufferToBase64Url(buffer) {
+                if (!buffer) {
+                    return null;
+                }
+                var bytes = new Uint8Array(buffer);
+                var binary = "";
+                for (var i = 0; i < bytes.byteLength; i++) {
+                    binary += String.fromCharCode(bytes[i]);
+                }
+                return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+            }
+
+            function parseOptionsPayload() {
+                var el = document.getElementById("webauthn-options");
+                if (!el || !el.textContent) {
+                    return null;
+                }
+                return JSON.parse(el.textContent);
+            }
+
+            function prepareCreateOptions(wrapper) {
+                var pk = wrapper.publicKey ? wrapper.publicKey : wrapper;
+                if (window.PublicKeyCredential && typeof window.PublicKeyCredential.parseCreationOptionsFromJSON === "function") {
+                    return { publicKey: window.PublicKeyCredential.parseCreationOptionsFromJSON(pk) };
+                }
+                pk.challenge = base64UrlToUint8Array(pk.challenge);
+                if (pk.user && typeof pk.user.id === "string") {
+                    pk.user.id = base64UrlToUint8Array(pk.user.id);
+                }
+                if (Array.isArray(pk.excludeCredentials)) {
+                    pk.excludeCredentials = pk.excludeCredentials.map(function (item) {
+                        var copy = Object.assign({}, item);
+                        if (typeof copy.id === "string") {
+                            copy.id = base64UrlToUint8Array(copy.id);
+                        }
+                        return copy;
+                    });
+                }
+                return { publicKey: pk };
+            }
+
+            function prepareGetOptions(wrapper) {
+                var pk = wrapper.publicKey ? wrapper.publicKey : wrapper;
+                if (window.PublicKeyCredential && typeof window.PublicKeyCredential.parseRequestOptionsFromJSON === "function") {
+                    return { publicKey: window.PublicKeyCredential.parseRequestOptionsFromJSON(pk) };
+                }
+                pk.challenge = base64UrlToUint8Array(pk.challenge);
+                if (Array.isArray(pk.allowCredentials)) {
+                    pk.allowCredentials = pk.allowCredentials.map(function (item) {
+                        var copy = Object.assign({}, item);
+                        if (typeof copy.id === "string") {
+                            copy.id = base64UrlToUint8Array(copy.id);
+                        }
+                        return copy;
+                    });
+                }
+                return { publicKey: pk };
+            }
+
+            function serializeCredential(cred) {
+                if (typeof cred.toJSON === "function") {
+                    return JSON.stringify(cred.toJSON());
+                }
+                var resp = cred.response;
+                var serializedResponse = {
+                    clientDataJSON: bufferToBase64Url(resp.clientDataJSON)
+                };
+                if (resp.attestationObject) {
+                    serializedResponse.attestationObject = bufferToBase64Url(resp.attestationObject);
+                    if (typeof resp.getTransports === "function") {
+                        serializedResponse.transports = resp.getTransports();
+                    }
+                }
+                if (resp.authenticatorData) {
+                    serializedResponse.authenticatorData = bufferToBase64Url(resp.authenticatorData);
+                }
+                if (resp.signature) {
+                    serializedResponse.signature = bufferToBase64Url(resp.signature);
+                }
+                if (resp.userHandle) {
+                    serializedResponse.userHandle = bufferToBase64Url(resp.userHandle);
+                }
+                return JSON.stringify({
+                    id: cred.id,
+                    rawId: bufferToBase64Url(cred.rawId),
+                    type: cred.type,
+                    authenticatorAttachment: cred.authenticatorAttachment || undefined,
+                    response: serializedResponse,
+                    clientExtensionResults: typeof cred.getClientExtensionResults === "function"
+                        ? cred.getClientExtensionResults()
+                        : {}
+                });
+            }
+
+            async function runCeremony() {
+                if (!window.PublicKeyCredential || !navigator.credentials) {
+                    setStatus("Este navegador ou contexto não suporta WebAuthn (verifique se está acessando via HTTPS).", true);
+                    return;
+                }
+
+                var triggerBtn = document.getElementById("btn-trigger-webauthn");
+                if (triggerBtn) {
+                    triggerBtn.disabled = true;
+                }
+
+                try {
+                    var rawWrapper = parseOptionsPayload();
+                    if (!rawWrapper) {
+                        setStatus("Opções de desafio WebAuthn ausentes.", true);
+                        return;
+                    }
+
+                    if (mode === "register") {
+                        setStatus("Aguardando confirmação no seu dispositivo ou chave de segurança...", false);
+                        var createOpts = prepareCreateOptions(rawWrapper);
+                        var createdCred = await navigator.credentials.create(createOpts);
+                        credentialInput.value = serializeCredential(createdCred);
+                        submitAction("finish_register");
+                    } else if (mode === "authenticate") {
+                        setStatus("Aguardando verificação da Passkey / chave de segurança...", false);
+                        var getOpts = prepareGetOptions(rawWrapper);
+                        var assertedCred = await navigator.credentials.get(getOpts);
+                        credentialInput.value = serializeCredential(assertedCred);
+                        submitAction("finish_assert");
+                    }
+                } catch (err) {
+                    if (triggerBtn) {
+                        triggerBtn.disabled = false;
+                    }
+                    var msg = (err && err.name === "NotAllowedError")
+                        ? "Operação cancelada ou tempo esgotado no autenticador. Clique no botão para tentar novamente."
+                        : "Não foi possível comunicar com o autenticador FIDO2 neste domínio HTTPS.";
+                    setStatus(msg, true);
+                }
+            }
+
+            var cancelBtn = document.getElementById("btn-cancel");
+            if (cancelBtn) {
+                cancelBtn.addEventListener("click", function () {
+                    submitAction("cancel");
+                });
+            }
+
+            var submitUserBtn = document.getElementById("btn-submit-user");
+            if (submitUserBtn) {
+                submitUserBtn.addEventListener("click", function () {
+                    submitAction("submit_username");
+                });
+            }
+
+            var usernameInput = document.getElementById("pf-username");
+            if (usernameInput) {
+                usernameInput.addEventListener("keydown", function (ev) {
+                    if (ev.key === "Enter") {
+                        ev.preventDefault();
+                        submitAction("submit_username");
+                    }
+                });
+            }
+
+            var passkeyBtn = document.getElementById("btn-start-passkey");
+            if (passkeyBtn) {
+                passkeyBtn.addEventListener("click", function () {
+                    submitAction("start_passkey");
+                });
+            }
+
+            var addKeyBtn = document.getElementById("btn-add-key");
+            if (addKeyBtn) {
+                addKeyBtn.addEventListener("click", function () {
+                    submitAction("start_register");
+                });
+            }
+
+            var triggerWebAuthnBtn = document.getElementById("btn-trigger-webauthn");
+            if (triggerWebAuthnBtn) {
+                triggerWebAuthnBtn.addEventListener("click", function () {
+                    runCeremony();
+                });
+            }
+
+            if (mode === "authenticate") {
+                window.addEventListener("load", function () {
+                    runCeremony();
+                });
+            }
+        })();
+    </script>
+</body>
+</html>

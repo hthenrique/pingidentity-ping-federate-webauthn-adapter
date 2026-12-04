@@ -1,0 +1,123 @@
+{
+  "id": "StandaloneWebAuthnAdapter",
+  "name": "Standalone WebAuthn FIDO2",
+  "pluginDescriptorRef": {
+    "id": "io.pingfederate.webauthn.adapter.WebAuthnIdpAdapter"
+  },
+  "configuration": {
+    "tables": [],
+    "fields": [
+      {
+        "name": "Relying Party ID (rpId)",
+        "value": "${PF_RP_ID}"
+      },
+      {
+        "name": "Relying Party Name",
+        "value": "PingFederate"
+      },
+      {
+        "name": "Allowed Origins",
+        "value": "https://${PF_RP_ID}"
+      },
+      {
+        "name": "LDAP Data Store",
+        "value": "${LDAP_DATASTORE_ID}"
+      },
+      {
+        "name": "Base DN",
+        "value": "ou=people,dc=example,dc=com"
+      },
+      {
+        "name": "Username Attribute",
+        "value": "uid"
+      },
+      {
+        "name": "WebAuthn Credential Attribute",
+        "value": "carLicense"
+      },
+      {
+        "name": "User Verification Requirement",
+        "value": "PREFERRED"
+      },
+      {
+        "name": "Passkey / Resident Key Requirement",
+        "value": "PREFERRED"
+      },
+      {
+        "name": "Allow Self-Registration on First Login",
+        "value": "true"
+      },
+      {
+        "name": "Allow Passwordless Passkey Login",
+        "value": "true"
+      },
+      {
+        "name": "Use In-Memory Credential Store (Lab/Testing Only)",
+        "value": "${USE_IN_MEMORY_STORE}"
+      },
+      {
+        "name": "HTML Template Name",
+        "value": "webauthn.authn.template.html"
+      }
+    ]
+  },
+  "attributeContract": {
+    "coreAttributes": [
+      {
+        "name": "username",
+        "masked": false,
+        "pseudonym": true
+      },
+      {
+        "name": "credentialId",
+        "masked": false,
+        "pseudonym": false
+      },
+      {
+        "name": "authnMethod",
+        "masked": false,
+        "pseudonym": false
+      },
+      {
+        "name": "userVerified",
+        "masked": false,
+        "pseudonym": false
+      }
+    ],
+    "extendedAttributes": [],
+    "uniqueUserKeyAttribute": "username",
+    "maskOgnlValues": false
+  },
+  "attributeMapping": {
+    "attributeSources": [],
+    "attributeContractFulfillment": {
+      "username": {
+        "source": {
+          "type": "ADAPTER"
+        },
+        "value": "username"
+      },
+      "credentialId": {
+        "source": {
+          "type": "ADAPTER"
+        },
+        "value": "credentialId"
+      },
+      "authnMethod": {
+        "source": {
+          "type": "ADAPTER"
+        },
+        "value": "authnMethod"
+      },
+      "userVerified": {
+        "source": {
+          "type": "ADAPTER"
+        },
+        "value": "userVerified"
+      }
+    },
+    "issuanceCriteria": {
+      "conditionalCriteria": []
+    }
+  }
+}
