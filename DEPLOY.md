@@ -96,6 +96,7 @@ Copia os arquivos via `kubectl cp` para todos os pods selecionados.
 | `PF_K8S_PODS` | Condicional | — | Lista explícita de pods separados por vírgula ou espaço. Obrigatória se `PF_K8S_POD_SELECTOR` não for definida. |
 | `PF_K8S_POD_SELECTOR` | Condicional | — | Label selector para descobrir os pods automaticamente (ex.: `app.kubernetes.io/instance=pingfederate`). |
 | `PF_HOME` | Não | `/opt/out/instance` | Caminho base do PingFederate dentro do container. |
+| `PF_K8S_EXTRA_HOMES` | Não | — | Diretórios extras no container para sincronizar caso existam (ex.: `/opt/in/instance` quando o pod usa *local-profile* montado em `/opt/in` antes do restart). |
 | `PF_K8S_CONTEXT` | Não | contexto atual | Contexto do `kubectl` (`--context`). |
 | `PF_K8S_CONTAINER` | Não | — | Nome do container dentro do pod (`-c`), caso o pod tenha múltiplos containers. |
 | `PF_K8S_RESTART_WORKLOADS` | Não | — | Workloads para reiniciar após a cópia (ex.: `statefulset/pingfederate-admin deployment/pingfederate-engine`). |
@@ -151,13 +152,13 @@ DEPLOY_LANGUAGE_PACK=true
 # Modo k8s (Kubernetes)
 # ------------------------------------------------------------------------------
 PF_HOME=/opt/out/instance
+PF_K8S_EXTRA_HOMES=/opt/in/instance
 PF_K8S_CONTEXT=kind-kind
 PF_K8S_NAMESPACE=pingidentity
 PF_K8S_POD_SELECTOR=app.kubernetes.io/instance=pingfederate
 # PF_K8S_PODS=pingfederate-admin-0,pingfederate-engine-0
 # PF_K8S_CONTAINER=pingfederate
-# Descomente apenas se /opt/out/instance usar volume persistente (PVC):
-# PF_K8S_RESTART_WORKLOADS="deployment/pingfederate-pingfederate-admin deployment/pingfederate-pingfederate-engine"
+PF_K8S_RESTART_WORKLOADS="deployment/pingfederate-pingfederate-admin deployment/pingfederate-pingfederate-engine"
 
 # ------------------------------------------------------------------------------
 # Modo ssh (VMs / servidores remotos) - use com DEPLOY_MODE=ssh

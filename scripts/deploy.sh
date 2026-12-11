@@ -184,12 +184,30 @@ deploy_k8s() {
     err "Nenhum pod encontrado no namespace '${PF_K8S_NAMESPACE}'."
   fi
 
+  local -a extra_homes=()
+  if [[ -n "${PF_K8S_EXTRA_HOMES:-}" ]]; then
+    local extra_normalized="${PF_K8S_EXTRA_HOMES//,/ }"
+    read -r -a extra_homes <<< "${extra_normalized}"
+  fi
+
   for pod in "${pods[@]}"; do
     [[ -z "${pod}" ]] && continue
     log "Copiando artefatos para o pod ${PF_K8S_NAMESPACE}/${pod}..."
     [[ "${DEPLOY_JAR}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${JAR_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${deploy_dir}/pingfederate-webauthn-adapter-1.0.0.jar"
     [[ "${DEPLOY_TEMPLATE}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${TEMPLATE_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${template_dir}/webauthn.authn.template.html"
     [[ "${DEPLOY_LANGUAGE_PACK}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${LANG_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${lang_dir}/webauthn-messages.properties"
+
+    for extra_home in "${extra_homes[@]}"; do
+      [[ -z "${extra_home}" ]] && continue
+      local extra_base="${extra_home%/}/server/${PF_SERVER_PROFILE}"
+      if [[ "${DRY_RUN}" == "true" ]] || "${kctl[@]}" exec -n "${PF_K8S_NAMESPACE}" "${cp_container_args[@]}" "${pod}" -- test -d "${extra_home%/}" 2>/dev/null; then
+        log "Sincronizando artefatos em ${extra_base} no pod ${PF_K8S_NAMESPACE}/${pod}..."
+        run_cmd "${kctl[@]}" exec -n "${PF_K8S_NAMESPACE}" "${cp_container_args[@]}" "${pod}" -- mkdir -p "${extra_base}/deploy" "${extra_base}/conf/template" "${extra_base}/conf/language-packs"
+        [[ "${DEPLOY_JAR}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${JAR_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/deploy/pingfederate-webauthn-adapter-1.0.0.jar"
+        [[ "${DEPLOY_TEMPLATE}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${TEMPLATE_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/template/webauthn.authn.template.html"
+        [[ "${DEPLOY_LANGUAGE_PACK}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${LANG_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/language-packs/webauthn-messages.properties"
+      fi
+    done
   done
 
   if [[ -n "${PF_K8S_RESTART_WORKLOADS:-}" ]]; then
