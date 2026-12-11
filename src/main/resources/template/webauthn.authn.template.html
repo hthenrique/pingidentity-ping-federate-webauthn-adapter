@@ -170,7 +170,7 @@
             <p class="subtitle">Use sua Passkey ou chave de segurança FIDO2 para concluir a autenticação no PingFederate.</p>
         #else
             <h1>Entrar no $rpName</h1>
-            <p class="subtitle">Informe seu usuário para continuar ou autentique diretamente usando uma Passkey salva no dispositivo.</p>
+            <p class="subtitle">Informe seu usuário para continuar.</p>
         #end
 
         #if($hasUsername)
@@ -191,11 +191,6 @@
                     <input type="text" id="pf-username" name="pf.webauthn.username" maxlength="128" autocomplete="username webauthn" placeholder="Ex.: user.0">
                 </div>
                 <button type="button" id="btn-submit-user" class="btn btn-primary">Continuar com Usuário</button>
-
-                #if($allowPasswordless)
-                    <div class="divider">ou sem digitar usuário</div>
-                    <button type="button" id="btn-start-passkey" class="btn btn-secondary">Entrar direto com Passkey</button>
-                #end
             #elseif($ceremonyMode == "register")
                 <div class="field-group">
                     <label for="pf-nickname">Nome do Dispositivo (opcional)</label>
@@ -209,7 +204,9 @@
                 #end
             #end
 
-            <button type="button" id="btn-cancel" class="btn btn-secondary">Cancelar</button>
+            #if($ceremonyMode != "identify")
+                <button type="button" id="btn-cancel" class="btn btn-secondary">Cancelar</button>
+            #end
         </form>
     </main>
 
@@ -408,13 +405,6 @@
                         ev.preventDefault();
                         submitAction("submit_username");
                     }
-                });
-            }
-
-            var passkeyBtn = document.getElementById("btn-start-passkey");
-            if (passkeyBtn) {
-                passkeyBtn.addEventListener("click", function () {
-                    submitAction("start_passkey");
                 });
             }
 
