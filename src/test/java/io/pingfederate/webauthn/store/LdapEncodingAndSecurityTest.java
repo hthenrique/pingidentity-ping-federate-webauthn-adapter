@@ -97,6 +97,7 @@ class LdapEncodingAndSecurityTest {
                 ResidentKeyRequirement.PREFERRED,
                 true,
                 true,
+                false,
                 true,
                 WebAuthnIdpAdapter.DEFAULT_TEMPLATE
         );
@@ -117,5 +118,26 @@ class LdapEncodingAndSecurityTest {
         WebAuthnIdpAdapter adapter = new WebAuthnIdpAdapter(config, service);
         assertNotNull(adapter);
         assertTrue(adapter.getAdapterInfo().isEmpty());
+    }
+
+    @Test
+    void shouldDeleteCredentialsByUsername() {
+        InMemoryWebAuthnCredentialStore store = new InMemoryWebAuthnCredentialStore();
+        StoredWebAuthnCredential cred = new StoredWebAuthnCredential(
+                "cred-1",
+                "handle-1",
+                "cose-key",
+                0L,
+                false,
+                true,
+                "Test Key",
+                1000L,
+                1000L
+        );
+        store.saveCredential("user.0", cred);
+        assertEquals(1, store.getCredentialsByUsername("user.0").size());
+
+        store.deleteCredentialsByUsername("user.0");
+        assertTrue(store.getCredentialsByUsername("user.0").isEmpty());
     }
 }

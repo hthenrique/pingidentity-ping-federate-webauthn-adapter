@@ -23,6 +23,7 @@ public final class WebAuthnAdapterConfig {
     private final ResidentKeyRequirement residentKeyRequirement;
     private final boolean allowSelfRegistration;
     private final boolean allowPasswordlessPasskey;
+    private final boolean allowCredentialReset;
     private final boolean useInMemoryStore;
     private final String templateName;
 
@@ -38,6 +39,7 @@ public final class WebAuthnAdapterConfig {
             ResidentKeyRequirement residentKeyRequirement,
             boolean allowSelfRegistration,
             boolean allowPasswordlessPasskey,
+            boolean allowCredentialReset,
             boolean useInMemoryStore,
             String templateName
     ) {
@@ -52,6 +54,7 @@ public final class WebAuthnAdapterConfig {
         this.residentKeyRequirement = residentKeyRequirement;
         this.allowSelfRegistration = allowSelfRegistration;
         this.allowPasswordlessPasskey = allowPasswordlessPasskey;
+        this.allowCredentialReset = allowCredentialReset;
         this.useInMemoryStore = useInMemoryStore;
         this.templateName = templateName;
     }
@@ -98,6 +101,10 @@ public final class WebAuthnAdapterConfig {
 
     public boolean isAllowPasswordlessPasskey() {
         return allowPasswordlessPasskey;
+    }
+
+    public boolean isAllowCredentialReset() {
+        return allowCredentialReset;
     }
 
     public boolean isUseInMemoryStore() {

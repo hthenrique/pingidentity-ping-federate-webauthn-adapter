@@ -61,6 +61,13 @@ public class InMemoryWebAuthnCredentialStore implements WebAuthnCredentialStore 
     }
 
     @Override
+    public void deleteCredentialsByUsername(String username) {
+        if (username != null) {
+            credentialsByUser.remove(username);
+        }
+    }
+
+    @Override
     public Set<PublicKeyCredentialDescriptor> getCredentialIdsForUsername(String username) {
         Set<PublicKeyCredentialDescriptor> descriptors = new LinkedHashSet<>();
         for (StoredWebAuthnCredential cred : getCredentialsByUsername(username)) {

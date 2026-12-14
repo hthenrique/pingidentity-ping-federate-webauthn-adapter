@@ -46,6 +46,8 @@ public class WebAuthnCeremonyService {
         this.config = config;
         this.credentialStore = credentialStore;
 
+        // O RelyingPartyIdentity.id (rpId) e origins() definem o dominio exato aceito
+        // nas cerimonias FIDO2; divergencias com o host HTTPS do navegador causam falha de validacao.
         RelyingPartyIdentity rpIdentity = RelyingPartyIdentity.builder()
                 .id(config.getRpId())
                 .name(config.getRpName())

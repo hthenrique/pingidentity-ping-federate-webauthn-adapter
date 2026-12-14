@@ -154,6 +154,37 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
     }
 
     @Override
+    public void deleteCredentialsByUsername(String username) {
+        if (username == null || username.isBlank()) {
+            return;
+        }
+        try (LDAPConnection conn = openConnection()) {
+            Optional<SearchResultEntry> entryOpt = findUserEntryByUsername(conn, username);
+            if (entryOpt.isEmpty()) {
+                return;
+            }
+            SearchResultEntry entry = entryOpt.get();
+            String[] existingValues = entry.getAttributeValues(config.getCredentialAttribute());
+            if (existingValues == null) {
+                return;
+            }
+            List<Modification> mods = new ArrayList<>();
+            for (String raw : existingValues) {
+                if (raw != null && raw.startsWith(RECORD_PREFIX)) {
+                    mods.add(new Modification(ModificationType.DELETE, config.getCredentialAttribute(), raw));
+                }
+            }
+            if (!mods.isEmpty()) {
+                conn.modify(new ModifyRequest(entry.getDN(), mods));
+                log.info("Credenciais WebAuthn removidas do LDAP para o usuario (" + mods.size() + " registro(s)).");
+            }
+        } catch (Exception e) {
+            log.error("Erro ao limpar credenciais WebAuthn do usuario no PingDirectory.", e);
+            throw new IllegalStateException("Nao foi possivel limpar as credenciais WebAuthn no diretorio.", e);
+        }
+    }
+
+    @Override
     public Set<PublicKeyCredentialDescriptor> getCredentialIdsForUsername(String username) {
         Set<PublicKeyCredentialDescriptor> descriptors = new LinkedHashSet<>();
         for (StoredWebAuthnCredential cred : getCredentialsByUsername(username)) {

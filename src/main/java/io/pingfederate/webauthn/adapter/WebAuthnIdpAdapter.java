@@ -75,6 +75,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
     public static final String FIELD_RESIDENT_KEY = "Passkey / Resident Key Requirement";
     public static final String FIELD_ALLOW_SELF_REGISTRATION = "Allow Self-Registration on First Login";
     public static final String FIELD_ALLOW_PASSWORDLESS = "Allow Passwordless Passkey Login";
+    public static final String FIELD_ALLOW_CREDENTIAL_RESET = "Allow Clear Passkeys Button (Lab/Self-Service Reset)";
     public static final String FIELD_IN_MEMORY_MODE = "Use In-Memory Credential Store (Lab/Testing Only)";
     public static final String FIELD_TEMPLATE_NAME = "HTML Template Name";
 
@@ -215,6 +216,13 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         passwordlessField.setDefaultValue(true);
         gui.addField(passwordlessField);
 
+        CheckBoxFieldDescriptor allowResetField = new CheckBoxFieldDescriptor(
+                FIELD_ALLOW_CREDENTIAL_RESET,
+                "Exibe um botao na tela de autenticacao para limpar as Passkeys do usuario atual e permitir novo registro (recomendado apenas para laboratorio ou quando encadeado apos MFA)."
+        );
+        allowResetField.setDefaultValue(false);
+        gui.addField(allowResetField);
+
         CheckBoxFieldDescriptor inMemoryField = new CheckBoxFieldDescriptor(
                 FIELD_IN_MEMORY_MODE,
                 "Armazena credenciais apenas em memoria na JVM (util apenas para testes rapidos em pod unico sem LDAP). Desative em producao."
@@ -262,6 +270,11 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
 
     @Override
     public void configure(Configuration configuration) {
+        // IMPORTANTE (RP ID / Allowed Origins):
+        // O WebAuthn vincula criptograficamente cada passkey ao rpId (dominio HTTPS).
+        // Se o IP/host do servidor mudar (ex.: EC2 sem Elastic IP usando sslip.io),
+        // estes dois campos (rpId e Allowed Origins) precisam ser atualizados na
+        // configuracao do adapter no PingFederate, e passkeys antigas nao funcionarao no novo host.
         String rpId = trimOrDefault(configuration.getFieldValue(FIELD_RP_ID), "pf-engine.local");
         String rpName = trimOrDefault(configuration.getFieldValue(FIELD_RP_NAME), "PingFederate");
         String rawOrigins = trimOrDefault(configuration.getFieldValue(FIELD_ALLOWED_ORIGINS), "https://" + rpId);
@@ -288,6 +301,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
 
         boolean allowSelfReg = configuration.getBooleanFieldValue(FIELD_ALLOW_SELF_REGISTRATION);
         boolean allowPasswordless = configuration.getBooleanFieldValue(FIELD_ALLOW_PASSWORDLESS);
+        boolean allowCredentialReset = configuration.getBooleanFieldValue(FIELD_ALLOW_CREDENTIAL_RESET);
         boolean useInMemory = configuration.getBooleanFieldValue(FIELD_IN_MEMORY_MODE);
         String templateName = trimOrDefault(configuration.getFieldValue(FIELD_TEMPLATE_NAME), DEFAULT_TEMPLATE);
 
@@ -311,6 +325,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
                 rk,
                 allowSelfReg,
                 allowPasswordless,
+                allowCredentialReset,
                 useInMemory,
                 templateName
         );
@@ -381,6 +396,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
             case "submit_username" -> handleUsernameSubmission(req, resp, resumePath, state, lockedUsername, adapterResponse);
             case "start_passkey" -> handleStartDiscoverablePasskey(req, resp, resumePath, state, lockedUsername, adapterResponse);
             case "start_register" -> handleSwitchToRegistration(req, resp, resumePath, state, lockedUsername, adapterResponse);
+            case "clear_credentials" -> handleClearCredentials(req, resp, resumePath, state, lockedUsername, adapterResponse);
             case "finish_register" -> handleFinishRegistration(req, resp, resumePath, state, lockedUsername, adapterResponse);
             case "finish_assert" -> handleFinishAssertion(req, resp, resumePath, state, lockedUsername, adapterResponse);
             default -> failClose(adapterResponse, "Acao WebAuthn desconhecida.");
@@ -422,7 +438,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
             state.removeAttribute(STATE_ACTIVE_USERNAME, req, resp);
 
             renderTemplate(req, resp, resumePath, state, CEREMONY_AUTHENTICATE, lockedUsername,
-                    challenge.browserCredentialsGetJson(), false, null);
+                    challenge.browserCredentialsGetJson(), false, false, null);
             adapterResponse.setAuthnStatus(AUTHN_STATUS.IN_PROGRESS);
             return adapterResponse;
         } catch (Exception e) {
@@ -444,6 +460,36 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
             return failClose(adapterResponse, "Registro adicional de chave nao permitido sem autenticacao previa.");
         }
         return startRegistrationStep(req, resp, resumePath, state, lockedUsername, null, adapterResponse);
+    }
+
+    private AuthnAdapterResponse handleClearCredentials(
+            HttpServletRequest req,
+            HttpServletResponse resp,
+            String resumePath,
+            TransactionalStateSupport state,
+            String lockedUsername,
+            AuthnAdapterResponse adapterResponse
+    ) throws IOException {
+        if (lockedUsername == null && !adapterConfig.isAllowCredentialReset()) {
+            return failClose(adapterResponse, "Limpeza de Passkeys nao permitida sem autenticacao previa.");
+        }
+        String targetUser = lockedUsername != null
+                ? lockedUsername
+                : (String) state.getAttribute(STATE_ACTIVE_USERNAME, req, resp);
+        if (!SecurityUtils.isValidUsername(targetUser)) {
+            clearTransactionState(state, req, resp);
+            return failClose(adapterResponse, "Usuario invalido para limpeza de Passkeys.");
+        }
+        try {
+            ceremonyService.getCredentialStore().deleteCredentialsByUsername(targetUser);
+            if (adapterConfig.isAllowSelfRegistration()) {
+                return startRegistrationStep(req, resp, resumePath, state, targetUser, null, adapterResponse);
+            }
+            return renderIdentifyScreen(req, resp, resumePath, state, "Passkeys removidas com sucesso.", adapterResponse);
+        } catch (Exception e) {
+            log.error("Erro ao limpar credenciais WebAuthn do usuario.", e);
+            return failClose(adapterResponse, "Nao foi possivel limpar as Passkeys do usuario.");
+        }
     }
 
     private AuthnAdapterResponse handleFinishRegistration(
@@ -570,8 +616,9 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
             state.setAttribute(STATE_CEREMONY_JSON, challenge.serverStateJson(), req, resp);
             state.setAttribute(STATE_ACTIVE_USERNAME, username, req, resp);
 
-            boolean canAddAnotherKey = adapterConfig.isAllowSelfRegistration()
-                    && state.getAttribute(STATE_LOCKED_USERNAME, req, resp) != null;
+            boolean hasLockedUser = state.getAttribute(STATE_LOCKED_USERNAME, req, resp) != null;
+            boolean canAddAnotherKey = adapterConfig.isAllowSelfRegistration() && hasLockedUser;
+            boolean canClearCredentials = hasLockedUser || adapterConfig.isAllowCredentialReset();
 
             renderTemplate(
                     req,
@@ -582,6 +629,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
                     username,
                     challenge.browserCredentialsGetJson(),
                     canAddAnotherKey,
+                    canClearCredentials,
                     errorMessage
             );
             adapterResponse.setAuthnStatus(AUTHN_STATUS.IN_PROGRESS);
@@ -616,6 +664,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
                     username,
                     regChallenge.browserCredentialsCreateJson(),
                     false,
+                    false,
                     errorMessage
             );
             adapterResponse.setAuthnStatus(AUTHN_STATUS.IN_PROGRESS);
@@ -636,7 +685,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
     ) throws IOException {
         state.setAttribute(STATE_CEREMONY_TYPE, CEREMONY_IDENTIFY, req, resp);
         state.removeAttribute(STATE_CEREMONY_JSON, req, resp);
-        renderTemplate(req, resp, resumePath, state, CEREMONY_IDENTIFY, null, "{}", false, errorMessage);
+        renderTemplate(req, resp, resumePath, state, CEREMONY_IDENTIFY, null, "{}", false, false, errorMessage);
         adapterResponse.setAuthnStatus(AUTHN_STATUS.IN_PROGRESS);
         return adapterResponse;
     }
@@ -650,6 +699,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
             String username,
             String rawWebAuthnOptionsJson,
             boolean canRegisterAdditionalKey,
+            boolean canClearCredentials,
             String errorMessage
     ) throws IOException {
         String csrfToken = SecurityUtils.generateRandomToken(32);
@@ -668,6 +718,7 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         params.put("hasUsername", username != null && !username.isBlank());
         params.put("allowPasswordless", adapterConfig.isAllowPasswordlessPasskey());
         params.put("canRegisterAdditionalKey", canRegisterAdditionalKey);
+        params.put("canClearCredentials", canClearCredentials);
         params.put("errorMessage", SecurityUtils.escapeHtml(errorMessage));
         params.put("hasError", errorMessage != null && !errorMessage.isBlank());
         params.put("webauthnOptionsJson", SecurityUtils.escapeJsonForScriptTag(rawWebAuthnOptionsJson));

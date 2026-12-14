@@ -29,4 +29,9 @@ public interface WebAuthnCredentialStore extends CredentialRepository {
      * Atualiza o contador de assinaturas (protecao contra autenticadores clonados) e timestamp de ultimo uso.
      */
     void updateSignatureCount(String username, String credentialIdBase64Url, long newSignatureCount, long lastUsedAtEpochMs);
+
+    /**
+     * Remove todas as credenciais WebAuthn registradas para o usuario.
+     */
+    void deleteCredentialsByUsername(String username);
 }

@@ -150,6 +150,14 @@
         .btn-secondary:hover:not(:disabled) {
             background: var(--secondary-hover);
         }
+        .btn-danger {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+            border: 1px solid var(--danger-border);
+        }
+        .btn-danger:hover:not(:disabled) {
+            background: #fee2e2;
+        }
         .divider {
             text-align: center;
             margin: 0.9rem 0;
@@ -201,6 +209,9 @@
                 <button type="button" id="btn-trigger-webauthn" class="btn btn-primary">Autenticar com Passkey / Chave</button>
                 #if($canRegisterAdditionalKey)
                     <button type="button" id="btn-add-key" class="btn btn-secondary">Registrar Nova Chave de Segurança</button>
+                #end
+                #if($canClearCredentials)
+                    <button type="button" id="btn-clear-credentials" class="btn btn-danger">Limpar Passkeys Cadastradas</button>
                 #end
             #end
 
@@ -412,6 +423,15 @@
             if (addKeyBtn) {
                 addKeyBtn.addEventListener("click", function () {
                     submitAction("start_register");
+                });
+            }
+
+            var clearCredsBtn = document.getElementById("btn-clear-credentials");
+            if (clearCredsBtn) {
+                clearCredsBtn.addEventListener("click", function () {
+                    if (window.confirm("Tem certeza que deseja remover as Passkeys cadastradas deste usuário?")) {
+                        submitAction("clear_credentials");
+                    }
                 });
             }
 
