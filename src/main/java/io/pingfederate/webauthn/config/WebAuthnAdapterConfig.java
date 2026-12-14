@@ -27,6 +27,25 @@ public final class WebAuthnAdapterConfig {
     private final boolean useInMemoryStore;
     private final String templateName;
 
+    /**
+     * Constroi o objeto imutavel de configuracao a partir dos campos da Console Admin do PingFederate.
+     * Centraliza parametros de rpId, origens HTTPS, LDAP Data Store e politicas FIDO2 do adapter.
+     *
+     * @param rpId Dominio efetivo do Relying Party WebAuthn (ex.: {@code pf-engine.3.140.14.202.sslip.io}).
+     * @param rpName Nome amigavel exibido pelo navegador durante cerimonias de Passkey.
+     * @param allowedOrigins Conjunto de origens HTTPS completas autorizadas a chamar a API WebAuthn.
+     * @param ldapDatastoreId ID do LDAP Data Store configurado no PingFederate (PingDirectory).
+     * @param baseDn Base DN usada para localizar usuarios no diretorio LDAP.
+     * @param usernameAttribute Nome do atributo LDAP que representa o login do usuario (ex.: {@code uid}).
+     * @param credentialAttribute Atributo LDAP multivalorado que armazena as credenciais WebAuthn (ex.: {@code carLicense}).
+     * @param userVerification Politica FIDO2 de verificacao de usuario ({@code PREFERRED}, {@code REQUIRED}, {@code DISCOURAGED}).
+     * @param residentKeyRequirement Politica FIDO2 de chave residente/Passkey ({@code PREFERRED}, {@code REQUIRED}, {@code DISCOURAGED}).
+     * @param allowSelfRegistration Habilita cadastro automatico de Passkey no primeiro acesso.
+     * @param allowPasswordlessPasskey Habilita login direto por Passkey sem digitacao de senha.
+     * @param allowCredentialReset Habilita o botao de limpeza de Passkeys na tela de autenticacao.
+     * @param useInMemoryStore Quando {@code true}, armazena credenciais apenas em memoria na JVM (laboratorio).
+     * @param templateName Nome do arquivo Velocity em {@code conf/template/} renderizado pelo adapter.
+     */
     public WebAuthnAdapterConfig(
             String rpId,
             String rpName,

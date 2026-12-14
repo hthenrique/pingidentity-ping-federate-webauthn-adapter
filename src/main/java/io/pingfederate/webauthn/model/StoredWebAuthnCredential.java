@@ -19,9 +19,27 @@ public class StoredWebAuthnCredential {
     private long createdAtEpochMs;
     private long lastUsedAtEpochMs;
 
+    /**
+     * Construtor padrao exigido pelo Jackson para desserializar credenciais armazenadas no LDAP.
+     * Permite ao adapter reconstruir chaves publicas FIDO2 persistidas no PingDirectory.
+     */
     public StoredWebAuthnCredential() {
     }
 
+    /**
+     * Cria um registro completo de credencial publica WebAuthn/FIDO2 apos registro bem-sucedido.
+     * Encapsula chave COSE, contador e metadados para persistencia local no PingFederate.
+     *
+     * @param credentialIdBase64Url Identificador unico da credencial FIDO2 em Base64URL.
+     * @param userHandleBase64Url Identificador opaco do usuario (userHandle) em Base64URL.
+     * @param publicKeyCoseBase64Url Chave publica COSE codificada em Base64URL.
+     * @param signatureCount Contador inicial de assinaturas reportado pelo autenticador.
+     * @param discoverable Indica se a credencial e uma Passkey residente (Discoverable Credential).
+     * @param userVerified Indica se houve verificacao local do usuario (biometria/PIN) no registro.
+     * @param nickname Apelido amigavel do dispositivo/chave informado pelo usuario.
+     * @param createdAtEpochMs Timestamp Unix (ms) da criacao da credencial.
+     * @param lastUsedAtEpochMs Timestamp Unix (ms) da ultima utilizacao da credencial.
+     */
     public StoredWebAuthnCredential(
             String credentialIdBase64Url,
             String userHandleBase64Url,

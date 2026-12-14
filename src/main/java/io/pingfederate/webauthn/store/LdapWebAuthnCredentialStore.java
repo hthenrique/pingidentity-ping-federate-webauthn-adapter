@@ -57,10 +57,23 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
 
     private final WebAuthnAdapterConfig config;
 
+    /**
+     * Inicializa o repositorio LDAP usando a configuracao do adapter no PingFederate.
+     * Permite reutilizar o LDAP Data Store nativo do PingFederate para ler e gravar Passkeys.
+     *
+     * @param config Configuracao imutavel do adapter contendo Data Store ID, Base DN e nomes de atributos.
+     */
     public LdapWebAuthnCredentialStore(WebAuthnAdapterConfig config) {
         this.config = config;
     }
 
+    /**
+     * Verifica se a entrada do usuario existe no diretorio LDAP configurado no PingFederate.
+     * Evita iniciar cerimonias WebAuthn para contas inexistentes no PingDirectory.
+     *
+     * @param username Identificador do usuario buscado no atributo configurado (ex.: {@code uid}).
+     * @return {@code true} se exatamente uma entrada LDAP for encontrada para o usuario.
+     */
     @Override
     public boolean userExists(String username) {
         if (username == null || username.isBlank()) {
@@ -74,6 +87,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Carrega todas as credenciais WebAuthn armazenadas no atributo LDAP do usuario.
+     * Alimenta o motor Yubico do PingFederate com as chaves publicas registradas no PingDirectory.
+     *
+     * @param username Identificador do usuario dono das credenciais.
+     * @return Lista de {@link StoredWebAuthnCredential} decodificadas do atributo LDAP.
+     */
     @Override
     public List<StoredWebAuthnCredential> getCredentialsByUsername(String username) {
         if (username == null || username.isBlank()) {
@@ -91,6 +111,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Grava uma nova credencial FIDO2 no atributo multivalorado do usuario no PingDirectory.
+     * Substitui registros anteriores com o mesmo credentialId para manter consistencia no PingFederate.
+     *
+     * @param username Identificador do usuario que registrou a credencial.
+     * @param credential Objeto {@link StoredWebAuthnCredential} com chave COSE e metadados a persistir.
+     */
     @Override
     public void saveCredential(String username, StoredWebAuthnCredential credential) {
         String encodedValue = encodeRecord(credential);
@@ -116,6 +143,15 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Atualiza o signatureCount e timestamp de ultimo uso diretamente na entrada LDAP do usuario.
+     * Garante deteccao de autenticadores clonados entre todos os nos Engine do PingFederate.
+     *
+     * @param username Identificador do usuario autenticado.
+     * @param credentialIdBase64Url ID da credencial WebAuthn em Base64URL.
+     * @param newSignatureCount Novo contador de assinaturas validado.
+     * @param lastUsedAtEpochMs Timestamp Unix (ms) da autenticacao mais recente.
+     */
     @Override
     public void updateSignatureCount(String username, String credentialIdBase64Url, long newSignatureCount, long lastUsedAtEpochMs) {
         try (LDAPConnection conn = openConnection()) {
@@ -153,6 +189,12 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Remove apenas os registros WebAuthn (prefixo pf-webauthn:v1:) do atributo LDAP do usuario.
+     * Permite limpar passkeys obsoletas via botao no adapter sem afetar outros dados da conta.
+     *
+     * @param username Identificador do usuario cujas credenciais WebAuthn serao removidas do PingDirectory.
+     */
     @Override
     public void deleteCredentialsByUsername(String username) {
         if (username == null || username.isBlank()) {
@@ -184,6 +226,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Lista os IDs de credenciais FIDO2 registradas para o usuario no LDAP.
+     * Usado pelo PingFederate para restringir autenticacao ou evitar re-registro da mesma chave.
+     *
+     * @param username Identificador do usuario consultado.
+     * @return Conjunto de {@link PublicKeyCredentialDescriptor} validos no LDAP.
+     */
     @Override
     public Set<PublicKeyCredentialDescriptor> getCredentialIdsForUsername(String username) {
         Set<PublicKeyCredentialDescriptor> descriptors = new LinkedHashSet<>();
@@ -200,6 +249,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return descriptors;
     }
 
+    /**
+     * Recupera o userHandle FIDO2 existente do usuario a partir do PingDirectory.
+     * Mantem estabilidade de identificacao entre multiplas passkeys do mesmo usuario no PingFederate.
+     *
+     * @param username Identificador do usuario consultado.
+     * @return {@link Optional} com o {@link ByteArray} do userHandle, ou vazio se nao houver chaves.
+     */
     @Override
     public Optional<ByteArray> getUserHandleForUsername(String username) {
         for (StoredWebAuthnCredential cred : getCredentialsByUsername(username)) {
@@ -212,6 +268,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return Optional.empty();
     }
 
+    /**
+     * Localiza o username no PingDirectory a partir do userHandle retornado por uma Passkey Discoverable.
+     * Viabiliza login passwordless nativo no PingFederate sem exigir digitacao de usuario.
+     *
+     * @param userHandle Identificador opaco FIDO2 ({@code user.id}) enviado pelo autenticador.
+     * @return {@link Optional} com o username correspondente no LDAP, ou vazio se nao encontrado.
+     */
     @Override
     public Optional<String> getUsernameForUserHandle(ByteArray userHandle) {
         String subInitial = RECORD_PREFIX + userHandle.getBase64Url() + ":";
@@ -236,6 +299,14 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Busca a chave publica COSE exata no LDAP pelo par (credentialId, userHandle).
+     * Fornece ao Yubico RelyingParty o material criptografico para validar o login no PingFederate.
+     *
+     * @param credentialId ID da credencial apresentada pelo navegador.
+     * @param userHandle Identificador FIDO2 do usuario associado a credencial.
+     * @return {@link Optional} com a {@link RegisteredCredential} pronta para validacao.
+     */
     @Override
     public Optional<RegisteredCredential> lookup(ByteArray credentialId, ByteArray userHandle) {
         String prefix = RECORD_PREFIX + userHandle.getBase64Url() + ":" + credentialId.getBase64Url() + ":";
@@ -264,6 +335,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Busca todas as credenciais no LDAP que correspondam a um credentialId.
+     * Atende ao contrato CredentialRepository do Yubico durante validacoes FIDO2 no PingFederate.
+     *
+     * @param credentialId ID da credencial FIDO2 buscada no diretorio.
+     * @return Conjunto de {@link RegisteredCredential} encontradas para o ID.
+     */
     @Override
     public Set<RegisteredCredential> lookupAll(ByteArray credentialId) {
         Filter safeFilter = Filter.createSubstringFilter(
@@ -295,6 +373,15 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return matches;
     }
 
+    /**
+     * Busca a entrada unica do usuario no LDAP usando filtro seguro de igualdade (sem LDAP Injection).
+     * Base para leitura e modificacao de credenciais WebAuthn no PingDirectory.
+     *
+     * @param conn Conexao LDAP/LDAPS ja autenticada com o diretorio.
+     * @param username Valor do atributo de identificacao do usuario (ex.: {@code user.0}).
+     * @return {@link Optional} com o {@link SearchResultEntry} se exatamente uma entrada for encontrada.
+     * @throws LDAPException Se ocorrer falha na consulta ao servidor LDAP.
+     */
     private Optional<SearchResultEntry> findUserEntryByUsername(LDAPConnection conn, String username) throws LDAPException {
         Filter safeEqualityFilter = Filter.createEqualityFilter(config.getUsernameAttribute(), username);
         SearchRequest request = new SearchRequest(
@@ -312,6 +399,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return Optional.empty();
     }
 
+    /**
+     * Extrai e desserializa todas as credenciais WebAuthn validas de uma entrada LDAP.
+     * Ignora valores nao pertencentes ao prefixo do adapter para conviver com dados existentes.
+     *
+     * @param entry Entrada LDAP do usuario retornada pelo PingDirectory.
+     * @return Lista de {@link StoredWebAuthnCredential} validas encontradas no atributo configurado.
+     */
     private List<StoredWebAuthnCredential> parseCredentialsFromEntry(SearchResultEntry entry) {
         String[] rawValues = entry.getAttributeValues(config.getCredentialAttribute());
         if (rawValues == null || rawValues.length == 0) {
@@ -324,6 +418,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return credentials;
     }
 
+    /**
+     * Codifica uma credencial no formato indexavel pf-webauthn:v1:<userHandle>:<credId>:<json>.
+     * Permite buscas rapidas por prefixo no PingDirectory sem precisar de schema customizado.
+     *
+     * @param credential Objeto {@link StoredWebAuthnCredential} a ser serializado.
+     * @return String formatada pronta para gravacao no atributo multivalorado LDAP.
+     */
     static String encodeRecord(StoredWebAuthnCredential credential) {
         try {
             String json = MAPPER.writeValueAsString(credential);
@@ -336,6 +437,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Decodifica um valor bruto do atributo LDAP para StoredWebAuthnCredential.
+     * Reconstroi a chave publica COSE e metadados para validacao pelo motor FIDO2 no PingFederate.
+     *
+     * @param raw Valor bruto lido do atributo LDAP (ex.: {@code carLicense}).
+     * @return {@link Optional} com a credencial desserializada, ou vazio se nao for registro WebAuthn valido.
+     */
     static Optional<StoredWebAuthnCredential> decodeRecord(String raw) {
         if (raw == null || !raw.startsWith(RECORD_PREFIX)) {
             return Optional.empty();
@@ -357,6 +465,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         }
     }
 
+    /**
+     * Abre conexao LDAP/LDAPS utilizando o LDAP Data Store cadastrado no PingFederate (DataSourceAccessor).
+     * Reutiliza credenciais e timeouts do proprio PingFederate sem duplicar segredos no adapter.
+     *
+     * @return {@link LDAPConnection} conectada e autenticada (bind) no PingDirectory.
+     * @throws Exception Se o Data Store nao existir ou falhar conexao/TLS/bind.
+     */
     private LDAPConnection openConnection() throws Exception {
         LdapInfo ldapInfo = new DataSourceAccessor().getLdapInfo(config.getLdapDatastoreId());
         if (ldapInfo == null) {
@@ -385,6 +500,13 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return connection;
     }
 
+    /**
+     * Monta SSLContext confiando apenas nas CAs registradas no TrustedCAAccessor do PingFederate.
+     * Garante comunicacao LDAPS segura com o PingDirectory usando o truststore nativo do servidor.
+     *
+     * @return {@link SocketFactory} TLS configurado com as CAs confiaveis do PingFederate.
+     * @throws Exception Se houver falha ao inicializar o KeyStore/SSLContext.
+     */
     private SocketFactory buildTrustedSslSocketFactory() throws Exception {
         KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
         trustStore.load(null, null);
@@ -408,10 +530,26 @@ public class LdapWebAuthnCredentialStore implements WebAuthnCredentialStore {
         return sslContext.getSocketFactory();
     }
 
+    /**
+     * Extrai host, porta e flag SSL a partir do objeto LdapInfo do PingFederate.
+     * Adapta diferentes formatos de configuracao de Data Store LDAP do PingFederate.
+     *
+     * @param ldapInfo Metadados do LDAP Data Store obtidos via {@link DataSourceAccessor}.
+     * @return {@link HostAndPort} normalizado com host, porta e indicacao de SSL/TLS.
+     */
     static HostAndPort extractHostAndPort(LdapInfo ldapInfo) {
         return parseEndpointStrings(ldapInfo.isUseSSL(), ldapInfo.getHost(), ldapInfo.getServerUrl());
     }
 
+    /**
+     * Faz o parsing de strings de endpoint LDAP (ldaps://, host:porta ou host simples).
+     * Garante resolucao correta da conexao com o diretorio configurado no PingFederate.
+     *
+     * @param ssl Flag indicando se o Data Store utiliza LDAPS por padrao.
+     * @param rawHost Campo {@code host} configurado no Data Store do PingFederate.
+     * @param serverUrl Campo {@code serverUrl} alternativo quando {@code rawHost} estiver vazio.
+     * @return {@link HostAndPort} resolvido para abrir a conexao TCP/TLS.
+     */
     static HostAndPort parseEndpointStrings(boolean ssl, String rawHost, String serverUrl) {
         String effective = (rawHost != null && !rawHost.isBlank()) ? rawHost : serverUrl;
         if (effective == null || effective.isBlank()) {

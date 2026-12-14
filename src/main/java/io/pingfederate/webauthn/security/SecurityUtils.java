@@ -22,6 +22,10 @@ public final class SecurityUtils {
 
     /**
      * Gera um token aleatorio criptograficamente seguro em Base64URL sem padding.
+     * Usado pelo adapter para criar tokens CSRF e nonces CSP a cada tela renderizada pelo PingFederate.
+     *
+     * @param numBytes Quantidade de bytes aleatorios a gerar (ex.: 32 para CSRF, 24 para CSP nonce).
+     * @return Token aleatorio codificado em Base64URL sem padding.
      */
     public static String generateRandomToken(int numBytes) {
         byte[] bytes = new byte[numBytes];
@@ -31,6 +35,11 @@ public final class SecurityUtils {
 
     /**
      * Compara dois segredos/tokens em tempo constante para mitigar timing attacks.
+     * Protege a validacao de CSRF nos postbacks de formulario do adapter dentro do PingFederate.
+     *
+     * @param expected Valor esperado armazenado no estado transacional do servidor.
+     * @param actual Valor submetido na requisicao HTTP pelo navegador.
+     * @return {@code true} se ambos nao forem nulos e forem identicos byte a byte.
      */
     public static boolean constantTimeEquals(String expected, String actual) {
         if (expected == null || actual == null) {
@@ -44,6 +53,10 @@ public final class SecurityUtils {
 
     /**
      * Valida formato de username contra allow-list estrita.
+     * Impede entradas malformadas antes de consultar o LDAP ou iniciar cerimonias WebAuthn no PingFederate.
+     *
+     * @param username Identificador de usuario recebido da tela ou politica encadeada.
+     * @return {@code true} se corresponder ao padrao permitido (1 a 128 caracteres seguros).
      */
     public static boolean isValidUsername(String username) {
         return username != null && SAFE_USERNAME_PATTERN.matcher(username.trim()).matches();
@@ -51,6 +64,10 @@ public final class SecurityUtils {
 
     /**
      * Sanitiza apelido opcional da chave de seguranca / passkey.
+     * Garante que nomes de dispositivos gravados no PingDirectory nao contenham caracteres inseguros.
+     *
+     * @param nickname Apelido informado pelo usuario no formulario de registro (pode ser nulo/vazio).
+     * @return Apelido sanitizado ou {@code "Passkey"} como fallback seguro.
      */
     public static String sanitizeDeviceNickname(String nickname) {
         if (nickname == null || nickname.isBlank()) {
@@ -65,6 +82,10 @@ public final class SecurityUtils {
 
     /**
      * Valida tamanho e estrutura minima do JSON de resposta WebAuthn vindo do navegador.
+     * Protege o parser FIDO2 do PingFederate contra payloads excessivos ou invalidos.
+     *
+     * @param json String JSON serializada pelo JavaScript a partir de {@code PublicKeyCredential}.
+     * @return {@code true} se nao estiver vazia, respeitar o limite de 32 KB e iniciar/terminar com chaves.
      */
     public static boolean isPlausibleWebAuthnJson(String json) {
         if (json == null || json.isBlank() || json.length() > MAX_WEBAUTHN_JSON_LENGTH) {
@@ -76,6 +97,10 @@ public final class SecurityUtils {
 
     /**
      * Escapa texto para exibicao segura em contexto HTML/atributos entre aspas.
+     * Previne XSS ao injetar mensagens e parametros do PingFederate no template Velocity.
+     *
+     * @param input Texto bruto a ser renderizado no HTML.
+     * @return Texto com caracteres especiais convertidos em entidades HTML (ou string vazia se nulo).
      */
     public static String escapeHtml(String input) {
         if (input == null || input.isEmpty()) {
@@ -99,6 +124,10 @@ public final class SecurityUtils {
     /**
      * Escapa caracteres perigosos (<, >, &) em blocos <script type="application/json">
      * para impedir fechamento prematuro de tag </script> (XSS).
+     * Permite embutir desafios FIDO2 com seguranca na pagina servida pelo PingFederate.
+     *
+     * @param rawJson JSON bruto gerado pelo motor Yubico para o desafio WebAuthn.
+     * @return JSON seguro para insercao em tag {@code <script type="application/json">}.
      */
     public static String escapeJsonForScriptTag(String rawJson) {
         if (rawJson == null || rawJson.isEmpty()) {
@@ -112,6 +141,10 @@ public final class SecurityUtils {
 
     /**
      * Mascara identificadores de usuario para exibicao discreta na interface (PII Masking).
+     * Reduz exposicao de dados pessoais na tela de autenticacao WebAuthn do PingFederate.
+     *
+     * @param username Identificador completo do usuario (ex.: {@code user.0} ou e-mail).
+     * @return Versao parcialmente mascarada e escapada para HTML.
      */
     public static String maskUsernameForDisplay(String username) {
         if (username == null || username.isBlank()) {
@@ -130,6 +163,10 @@ public final class SecurityUtils {
 
     /**
      * Aplica cabecalhos HTTP estritos de seguranca (CSP com nonce, anti-clickjacking, no-store, nosniff).
+     * Garante que as respostas WebAuthn do PingFederate bloqueiem scripts inline nao autorizados e framing.
+     *
+     * @param response Resposta HTTP do servlet onde os cabecalhos serao gravados.
+     * @param cspNonce Nonce criptografico unico desta renderizacao para autorizar {@code <style>} e {@code <script>}.
      */
     public static void applySecurityHeaders(HttpServletResponse response, String cspNonce) {
         response.setHeader("Content-Security-Policy",

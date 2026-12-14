@@ -108,17 +108,31 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
     private volatile WebAuthnCeremonyService ceremonyService;
     private final InMemoryWebAuthnCredentialStore sharedInMemoryStore = new InMemoryWebAuthnCredentialStore();
 
+    /**
+     * Construtor padrao exigido pelo SPI do PingFederate para instanciar o IdP Adapter.
+     * Permite ao PingFederate descobrir e carregar o adapter WebAuthn nativamente via PF-INF.
+     */
     public WebAuthnIdpAdapter() {
     }
 
     /**
      * Construtor auxiliar para injecao direta em testes unitarios fora do container PingFederate.
+     *
+     * @param config Configuracao do adapter pre-construida para o teste.
+     * @param ceremonyService Servico WebAuthn/FIDO2 pre-instanciado (geralmente com store em memoria).
      */
     public WebAuthnIdpAdapter(WebAuthnAdapterConfig config, WebAuthnCeremonyService ceremonyService) {
         this.adapterConfig = config;
         this.ceremonyService = ceremonyService;
     }
 
+    /**
+     * Constroi o descritor de GUI e o contrato de atributos expostos na Console Admin do PingFederate.
+     * Define todos os campos configuraveis (rpId, Allowed Origins, LDAP Data Store, flags FIDO2)
+     * e os atributos de saida (username, credentialId, authnMethod, userVerified) para as Authentication Policies.
+     *
+     * @return {@link IdpAuthnAdapterDescriptor} completo registrado pelo PingFederate.
+     */
     private IdpAuthnAdapterDescriptor buildDescriptor() {
         AdapterConfigurationGuiDescriptor gui = new AdapterConfigurationGuiDescriptor(
                 "Autenticacao FIDO2 / WebAuthn / Passkeys 100% local no PingFederate com persistencia em LDAP (PingDirectory), sem dependencia de Ping AIC ou nuvem."
@@ -256,6 +270,12 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         );
     }
 
+    /**
+     * Retorna o IdpAuthnAdapterDescriptor em cache (thread-safe) para o PingFederate.
+     * Expoe metadados, campos da tela de configuracao e contrato de atributos do adapter WebAuthn.
+     *
+     * @return Instancia unica de {@link IdpAuthnAdapterDescriptor}.
+     */
     @Override
     public IdpAuthnAdapterDescriptor getAdapterDescriptor() {
         if (descriptor == null) {
@@ -268,6 +288,12 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return descriptor;
     }
 
+    /**
+     * Recebe a configuracao salva na Console Admin/API do PingFederate e inicializa o motor FIDO2.
+     * Instancia o repositorio (PingDirectory LDAP ou memoria) e o WebAuthnCeremonyService com rpId e origens.
+     *
+     * @param configuration Objeto {@link Configuration} preenchido pelo PingFederate com os valores dos campos do adapter.
+     */
     @Override
     public void configure(Configuration configuration) {
         // IMPORTANTE (RP ID / Allowed Origins):
@@ -338,11 +364,28 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         this.ceremonyService = new WebAuthnCeremonyService(cfg, store);
     }
 
+    /**
+     * Retorna metadados informativos do adapter para o PingFederate (nao utilizados neste adapter).
+     *
+     * @return Mapa vazio de informacoes adicionais.
+     */
     @Override
     public Map<String, Object> getAdapterInfo() {
         return Collections.emptyMap();
     }
 
+    /**
+     * Ponto de entrada principal (IdpAuthenticationAdapterV2) chamado pelo PingFederate durante o SSO/OAuth.
+     * Gerencia estado transacional no servidor, captura usuario encadeado de fatores anteriores e roteia
+     * entre requisicao inicial GET e postbacks POST das cerimonias WebAuthn.
+     *
+     * @param req Requisicao HTTP recebida pelo PingFederate Engine.
+     * @param resp Resposta HTTP onde o HTML do template Velocity ou cabecalhos sao escritos.
+     * @param inParameters Parametros da politica do PingFederate (ex.: {@code resumePath}, usuario encadeado).
+     * @return {@link AuthnAdapterResponse} com status {@code IN_PROGRESS}, {@code SUCCESS} ou {@code FAILURE}.
+     * @throws AuthnAdapterException Se parametros obrigatorios do PingFederate (como {@code resumePath}) estiverem ausentes.
+     * @throws IOException Se houver falha ao renderizar o template HTML na resposta.
+     */
     @Override
     public AuthnAdapterResponse lookupAuthN(
             HttpServletRequest req,
@@ -372,6 +415,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return initiateStep(req, resp, resumePath, state, chainedUsername, null, adapterResponse);
     }
 
+    /**
+     * Processa submissoes POST do navegador apos validar o token CSRF armazenado no PingFederate.
+     * Roteia acoes de identificacao de usuario, registro de passkey, autenticacao FIDO2, limpeza e cancelamento.
+     *
+     * @param req Requisicao POST contendo {@code pf.webauthn.action}, {@code pf.webauthn.csrf} e dados da cerimonia.
+     * @param resp Resposta HTTP do servlet.
+     * @param resumePath Caminho de retorno da transacao gerenciada pelo PingFederate.
+     * @param state Gerenciador de estado transacional no servidor ({@link TransactionalStateSupport}).
+     * @param lockedUsername Usuario autenticado por adapter anterior (nulo quando em fluxo standalone).
+     * @param adapterResponse Objeto de resposta a ser preenchido para o PingFederate.
+     * @return {@link AuthnAdapterResponse} atualizado conforme a acao executada.
+     * @throws IOException Se houver falha ao renderizar o template na resposta.
+     */
     private AuthnAdapterResponse handlePostBack(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -403,6 +459,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         };
     }
 
+    /**
+     * Processa o envio do identificador de usuario na tela inicial (fluxo standalone sem 1o fator previo).
+     * Valida o formato do username e inicia a etapa WebAuthn correspondente (registro ou autenticacao).
+     *
+     * @param req Requisicao HTTP contendo o parametro {@code pf.webauthn.username}.
+     * @param resp Resposta HTTP do servlet.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional da sessao de autenticacao.
+     * @param lockedUsername Usuario encadeado (tem precedencia se presente).
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} direcionando para registro, autenticacao ou erro de validacao.
+     * @throws IOException Se houver falha ao renderizar a tela.
+     */
     private AuthnAdapterResponse handleUsernameSubmission(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -419,6 +488,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return initiateStep(req, resp, resumePath, state, cleanUsername, null, adapterResponse);
     }
 
+    /**
+     * Inicia uma cerimonia de autenticacao Passwordless com Passkeys Discoverable (sem usuario previo).
+     * Permite ao PingFederate autenticar o usuario diretamente via biometria/chave FIDO2.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional onde o desafio de assercao sera armazenado.
+     * @param lockedUsername Usuario encadeado, se houver, para restringir as credenciais aceitas.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com status {@code IN_PROGRESS} ou {@code FAILURE}.
+     * @throws IOException Se houver falha ao renderizar o template.
+     */
     private AuthnAdapterResponse handleStartDiscoverablePasskey(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -447,6 +529,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Alterna o usuario ja autenticado em 1o fator (MFA) para a tela de registro de chave adicional.
+     * Permite cadastrar multiplas passkeys/chaves FIDO2 diretamente no fluxo do PingFederate.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional da cerimonia.
+     * @param lockedUsername Usuario obrigatoriamente ja autenticado em fator anterior.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com a tela de registro ou falha se nao autorizado.
+     * @throws IOException Se houver falha ao renderizar o template.
+     */
     private AuthnAdapterResponse handleSwitchToRegistration(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -462,6 +557,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return startRegistrationStep(req, resp, resumePath, state, lockedUsername, null, adapterResponse);
     }
 
+    /**
+     * Limpa todas as passkeys registradas para o usuario atual e redireciona para novo registro.
+     * Contribui para recuperar acesso rapidamente em laboratorio ou apos troca de dominio/rpId no PingFederate.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional contendo {@code webauthn.activeUsername}.
+     * @param lockedUsername Usuario encadeado, se houver.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} iniciando novo registro ou exibindo tela de identificacao.
+     * @throws IOException Se houver falha ao renderizar o template.
+     */
     private AuthnAdapterResponse handleClearCredentials(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -492,6 +600,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Finaliza a cerimonia de registro FIDO2 validando a resposta WebAuthn do navegador e salvando no LDAP.
+     * Ao concluir com sucesso, retorna AUTHN_STATUS.SUCCESS para o PingFederate emitir a sessao/token.
+     *
+     * @param req Requisicao POST contendo {@code pf.webauthn.credential} e {@code pf.webauthn.nickname}.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional contendo o desafio original de criacao.
+     * @param lockedUsername Usuario encadeado, se houver.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com {@code SUCCESS} ou nova tentativa de registro em caso de erro.
+     * @throws IOException Se houver falha ao renderizar o template em caso de erro de validacao.
+     */
     private AuthnAdapterResponse handleFinishRegistration(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -540,6 +661,18 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Finaliza a cerimonia de autenticacao FIDO2 validando a assinatura da Passkey e o usuario encadeado.
+     * Em caso de sucesso, devolve os atributos autenticados para o motor de politicas do PingFederate.
+     *
+     * @param req Requisicao POST contendo {@code pf.webauthn.credential} assinado pelo autenticador.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional contendo o desafio original de assercao.
+     * @param lockedUsername Usuario autenticado em fator anterior (validado contra o dono da Passkey).
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com {@code SUCCESS} e atributos do contrato, ou {@code FAILURE}.
+     */
     private AuthnAdapterResponse handleFinishAssertion(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -579,6 +712,20 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Orquestra o proximo passo WebAuthn para um usuario: identificacao, registro inicial ou autenticacao.
+     * Consulta o repositorio LDAP para decidir automaticamente qual cerimonia o PingFederate deve apresentar.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional da sessao.
+     * @param username Identificador do usuario (pode ser nulo para exibir tela de identificacao).
+     * @param errorMessage Mensagem de erro opcional a exibir na tela.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com {@code IN_PROGRESS} ou {@code FAILURE}.
+     * @throws IOException Se houver falha ao renderizar o template.
+     */
     private AuthnAdapterResponse initiateStep(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -640,6 +787,20 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Gera o desafio navigator.credentials.create e renderiza a tela de registro de Passkey no PingFederate.
+     * Habilita onboarding/auto-registro FIDO2 nativo quando o usuario ainda nao possui credenciais.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional onde o desafio de criacao sera salvo.
+     * @param username Identificador do usuario que registrara a Passkey.
+     * @param errorMessage Mensagem de erro opcional exibida acima do formulario.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com status {@code IN_PROGRESS} ou {@code FAILURE}.
+     * @throws IOException Se houver falha ao renderizar o template.
+     */
     private AuthnAdapterResponse startRegistrationStep(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -675,6 +836,19 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Renderiza a tela inicial de identificacao de usuario quando nao ha usuario encadeado na politica.
+     * Permite iniciar fluxos WebAuthn standalone diretamente pelo PingFederate.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @param state Estado transacional atualizado para o modo {@code identify}.
+     * @param errorMessage Mensagem informativa ou de erro opcional a exibir na tela.
+     * @param adapterResponse Resposta do adapter para o PingFederate.
+     * @return {@link AuthnAdapterResponse} com status {@code IN_PROGRESS}.
+     * @throws IOException Se houver falha ao renderizar o template.
+     */
     private AuthnAdapterResponse renderIdentifyScreen(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -690,6 +864,22 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return adapterResponse;
     }
 
+    /**
+     * Renderiza o template Velocity com cabecalhos de seguranca (CSP nonce, CSRF token e opcoes FIDO2).
+     * Integra a interface WebAuthn do navegador ao fluxo de resumePath gerenciado pelo PingFederate.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP onde o HTML final e os cabecalhos CSP serao gravados.
+     * @param resumePath URL de retorno do PingFederate usada como {@code action} do formulario.
+     * @param state Estado transacional onde o novo token CSRF e salvo.
+     * @param mode Modo da tela ({@code identify}, {@code register} ou {@code authenticate}).
+     * @param username Identificador do usuario exibido de forma mascarada na interface.
+     * @param rawWebAuthnOptionsJson JSON das opcoes FIDO2 para {@code navigator.credentials}.
+     * @param canRegisterAdditionalKey Indica se o botao de registrar chave adicional deve ser exibido.
+     * @param canClearCredentials Indica se o botao de limpar passkeys cadastradas deve ser exibido.
+     * @param errorMessage Mensagem de erro ou aviso exibida na caixa de alerta do template.
+     * @throws IOException Se o {@link TemplateRendererUtil} falhar ao processar o arquivo Velocity.
+     */
     private void renderTemplate(
             HttpServletRequest req,
             HttpServletResponse resp,
@@ -730,6 +920,14 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         }
     }
 
+    /**
+     * Monta o AuthnAdapterResponse de sucesso com username, credentialId, amr=hwk e userVerified.
+     * Entrega ao PingFederate os atributos do contrato para mapeamento em tokens OAuth/OIDC/SAML.
+     *
+     * @param response Objeto {@link AuthnAdapterResponse} a preencher.
+     * @param verified Resultado validado da cerimonia WebAuthn contendo username e metadados FIDO2.
+     * @return {@link AuthnAdapterResponse} configurado com {@code AUTHN_STATUS.SUCCESS}.
+     */
     private AuthnAdapterResponse buildSuccessResponse(AuthnAdapterResponse response, VerifiedAuthnResult verified) {
         Map<String, Object> attrs = new HashMap<>();
         attrs.put(ATTR_USERNAME, verified.username());
@@ -744,12 +942,27 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return response;
     }
 
+    /**
+     * Encerra a autenticacao com status FAILURE e mensagem generica (fail-closed) para o PingFederate.
+     *
+     * @param response Objeto {@link AuthnAdapterResponse} a preencher.
+     * @param genericUserMessage Mensagem segura sem detalhes internos sensiveis para o usuario/log.
+     * @return {@link AuthnAdapterResponse} configurado com {@code AUTHN_STATUS.FAILURE}.
+     */
     private AuthnAdapterResponse failClose(AuthnAdapterResponse response, String genericUserMessage) {
         response.setAuthnStatus(AUTHN_STATUS.FAILURE);
         response.setErrorMessage(genericUserMessage);
         return response;
     }
 
+    /**
+     * Remove os atributos temporarios da cerimonia WebAuthn do TransactionalStateSupport do PingFederate.
+     * Evita reutilizacao de desafios ou tokens CSRF apos conclusao ou falha da autenticacao.
+     *
+     * @param state Gerenciador de estado transacional da sessao atual.
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     */
     private void clearTransactionState(TransactionalStateSupport state, HttpServletRequest req, HttpServletResponse resp) {
         state.removeAttribute(STATE_CSRF_TOKEN, req, resp);
         state.removeAttribute(STATE_CEREMONY_TYPE, req, resp);
@@ -757,6 +970,13 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         state.removeAttribute(STATE_ACTIVE_USERNAME, req, resp);
     }
 
+    /**
+     * Extrai o identificador do usuario vindo de um adapter anterior na Authentication Policy do PingFederate.
+     * Permite encadear este adapter como 2o fator (MFA) apos HTMLFormAdapter ou IdentifierFirstAdapter.
+     *
+     * @param inParameters Mapa de parametros de entrada fornecido pelo motor de politicas do PingFederate.
+     * @return Username encontrado em {@code USERID} ou {@code CHAINED_ATTRIBUTES}, ou {@code null} se ausente.
+     */
     @SuppressWarnings("unchecked")
     private String extractChainedUsername(Map<String, Object> inParameters) {
         Object directUser = inParameters.get(IN_PARAMETER_NAME_USERID);
@@ -782,6 +1002,18 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return null;
     }
 
+    /**
+     * Implementacao legada (V1) delegando para lookupAuthN V2 exigida pela interface do PingFederate.
+     *
+     * @param req Requisicao HTTP atual.
+     * @param resp Resposta HTTP atual.
+     * @param partnerSpEntityId Entity ID do parceiro SAML/OAuth solicitante.
+     * @param authnPolicy Politica de autenticacao solicitada pelo PingFederate.
+     * @param resumePath Caminho de retorno da transacao no PingFederate.
+     * @return Mapa de atributos em caso de sucesso, ou {@code null} se nao autenticado.
+     * @throws AuthnAdapterException Em caso de erro de contrato do adapter.
+     * @throws IOException Em caso de falha de E/S ao renderizar a resposta.
+     */
     @Override
     @Deprecated
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -800,6 +1032,15 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return result.getAuthnStatus() == AUTHN_STATUS.SUCCESS ? result.getAttributeMap() : null;
     }
 
+    /**
+     * Trata solicitacoes de logout (SLO) enviadas pelo PingFederate para o adapter.
+     *
+     * @param authnIdentifiers Identificadores da sessao autenticada no PingFederate.
+     * @param req Requisicao HTTP de logout.
+     * @param resp Resposta HTTP de logout.
+     * @param resumePath Caminho de retorno do fluxo SLO no PingFederate.
+     * @return {@code true} indicando que o logout local do adapter foi concluido.
+     */
     @Override
     @SuppressWarnings("rawtypes")
     public boolean logoutAuthN(
@@ -811,10 +1052,28 @@ public class WebAuthnIdpAdapter implements IdpAuthenticationAdapterV2 {
         return true;
     }
 
+    /**
+     * Retorna o texto sem espacos extras ou o valor padrao quando nulo/vazio.
+     * Garante valores seguros ao ler campos opcionais da configuracao do adapter no PingFederate.
+     *
+     * @param value Valor bruto lido da configuracao do PingFederate.
+     * @param fallback Valor padrao utilizado caso {@code value} seja nulo ou vazio.
+     * @return String tratada ou {@code fallback}.
+     */
     private static String trimOrDefault(String value, String fallback) {
         return (value != null && !value.isBlank()) ? value.trim() : fallback;
     }
 
+    /**
+     * Converte strings de configuracao em valores Enum com fallback seguro.
+     * Usado para ler requisitos FIDO2 (UserVerification e ResidentKey) da Console Admin do PingFederate.
+     *
+     * @param <E> Tipo do Enum alvo.
+     * @param enumType Classe do Enum esperado.
+     * @param raw Valor textual vindo da configuracao do PingFederate.
+     * @param fallback Valor padrao caso {@code raw} seja invalido ou vazio.
+     * @return Constante do Enum correspondente ou {@code fallback}.
+     */
     private static <E extends Enum<E>> E parseEnum(Class<E> enumType, String raw, E fallback) {
         if (raw == null || raw.isBlank()) {
             return fallback;

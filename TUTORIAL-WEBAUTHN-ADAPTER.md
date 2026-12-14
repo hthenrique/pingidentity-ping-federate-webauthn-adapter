@@ -1,100 +1,24 @@
-# Tutorial Completo: Custom WebAuthn / FIDO2 Adapter no PingFederate (100% Standalone)
+# Tutorial de Configuração: Custom WebAuthn / FIDO2 Adapter no PingFederate
 
-Este guia documenta de ponta a ponta:
-1. **Como o adapter funciona por dentro** (fluxo criptográfico FIDO2, proteção de estado no servidor e persistência no PingDirectory).
-2. **Onde colocar cada arquivo dentro do PingFederate** (caminhos exatos em VM/Bare-metal, containers Docker/Kubernetes e Git Server Profile).
-3. **Como configurar passo a passo no PingFederate** (pela Console Web tela a tela e via Admin REST API), tanto como **2º Fator (MFA)** quanto **100% Passwordless**.
-
----
-
-## Parte 1: Como o Adapter Funciona por Dentro
-
-O PingFederate puro não traz um servidor WebAuthn/FIDO2 local embutido (os kits comerciais da Ping delegam essa etapa para serviços externos como PingID, PingOne MFA ou PingAM/Ping AIC). Este adapter resolve isso executando toda a cerimônia FIDO2 **100% dentro da JVM do próprio PingFederate**.
-
-### 1.1. Visão da Arquitetura
-
-```text
-Navegador do Usuário (HTTPS)
-   │
-   │  1. Inicia fluxo de autenticação (OAuth2 / OIDC / SAML)
-   ▼
-PingFederate Engine (https://<PF_ENGINE_HOST>)
-   │  ├─ Executa o plugin: WebAuthnIdpAdapter (IdpAuthenticationAdapterV2)
-   │  ├─ Gera desafio criptográfico CSPRNG + Token CSRF + CSP Nonce
-   │  ├─ Salva o desafio na sessão transacional do cluster (TransactionalStateSupport)
-   │  └─ Renderiza o template Velocity: webauthn.authn.template.html
-   ▼
-Navegador + Autenticador FIDO2 (YubiKey / Touch ID / Windows Hello / Dispositivo Móvel)
-   │  ├─ Registro (1º acesso): navigator.credentials.create({ publicKey })
-   │  └─ Login (próximos):     navigator.credentials.get({ publicKey })
-   │  └─ Envia POST assinado de volta para o resumePath do PingFederate
-   ▼
-WebAuthnCeremonyService (Yubico java-webauthn-server)
-   │  ├─ Valida Token CSRF em tempo constante
-   │  ├─ Verifica Origin HTTPS, Relying Party ID (rpId), Challenge e chave COSE
-   │  └─ Valida e incrementa o signatureCount (proteção contra autenticadores clonados)
-   ▼
-LdapWebAuthnCredentialStore (UnboundID LDAP SDK + DataSourceAccessor)
-   │  └─ Lê/grava a chave pública direto no perfil do usuário no PingDirectory (LDAP)
-   ▼
-PingFederate Engine
-   └─ Retorna AUTHN_STATUS.SUCCESS -> Preenche Policy Contract -> Emite Token JWT/SAML
-```
-
-### 1.2. Papel de Cada Componente do Projeto
-
-| Arquivo / Pacote | Responsabilidade |
-| :--- | :--- |
-| `src/main/resources/PF-INF/idp-authn-adapters` | Descritor lido pelo PingFederate durante o boot para registrar automaticamente a classe `WebAuthnIdpAdapter`. |
-| `adapter/WebAuthnIdpAdapter.java` | Implementa `IdpAuthenticationAdapterV2`: define os campos de configuração da Console Admin, coordena as requisições HTTP (`GET` inicial e `POST` de retorno), gerencia o estado no `TransactionalStateSupport` e entrega os atributos do contrato (`username`, `credentialId`, `authnMethod`, `userVerified`). |
-| `service/WebAuthnCeremonyService.java` | Encapsula a biblioteca oficial `com.yubico:webauthn-server-core`, validando curvas criptográficas, formato CBOR/COSE, `rpId`, `origin` e contadores de assinatura. |
-| `store/LdapWebAuthnCredentialStore.java` | Reutiliza o **LDAP Data Store** já configurado no PingFederate (`DataSourceAccessor`) e sua cadeia de certificados confiáveis (`TrustedCAAccessor`) para consultar e gravar credenciais no **PingDirectory** usando filtros parametrizados (imunes a *LDAP Injection*). |
-| `store/InMemoryWebAuthnCredentialStore.java` | Armazenamento em memória opcional (habilitável por checkbox na Console) para testes rápidos de homologação em nó único sem dependência de LDAP. |
-| `template/webauthn.authn.template.html` | Página HTML/Velocity servida pelo `pingfederate-engine` que invoca a API nativa WebAuthn do navegador sob cabeçalhos `Content-Security-Policy` com `nonce`. |
-
-### 1.3. Como a Chave Pública Fica Salva no PingDirectory (Sem Alterar Schema!)
-
-Nenhuma chave privada jamais sai do dispositivo do usuário — o servidor armazena apenas a **chave pública COSE** e metadados públicos da credencial.
-
-Para funcionar **imediatamente em qualquer instalação padrão do PingDirectory (ou OpenLDAP/AD)** sem exigir extensão de schema LDAP, o adapter utiliza por padrão o atributo multivalorado `carLicense` da classe padrão `inetOrgPerson` (podendo ser alterado na Console para `labeledURI` ou para um atributo customizado como `webauthnDeviceProfiles`).
-
-Cada credencial registrada adiciona um valor estruturado e indexável por prefixo:
-
-```text
-pf-webauthn:v1:<userHandleBase64Url>:<credentialIdBase64Url>:{"credentialIdBase64Url":"...","publicKeyCoseBase64Url":"...","signatureCount":1,...}
-```
-
-- **Fluxo MFA (usuário já identificado):** busca a entrada do usuário via filtro parametrizado `(uid=<usuario>)` e carrega suas chaves públicas.
-- **Fluxo 100% Passwordless (sem digitar usuário):** o navegador apresenta o `userHandle` da Passkey residente e o adapter localiza o dono diretamente via filtro de prefixo `(carLicense=pf-webauthn:v1:<userHandle>:*)`.
+Este guia é dedicado exclusivamente à **instalação e configuração no PingFederate**:
+1. **Onde colocar os artefatos do kit no PingFederate** (VM/Bare-metal, Kubernetes e Git Server Profile).
+2. **Como configurar passo a passo no PingFederate** (Console Web tela a tela e Admin REST API), tanto como **2º Fator (MFA)** quanto **100% Passwordless**.
+3. **Validação no navegador e troubleshooting** no PingFederate.
 
 ---
 
-## Parte 2: Build e Onde Colocar os Arquivos no PingFederate
+## Parte 1: Onde Colocar os Arquivos no PingFederate
 
-### 2.1. Compilar e Gerar o Integration Kit
+### 1.1. Destino Exato de Cada Arquivo no PingFederate
 
-Na raiz do projeto `pingfederate-webauthn-adapter`, execute:
-
-```bash
-./scripts/package-kit.sh
-```
-
-O script executa os testes automatizados, empacota o `.jar` sombreado (*shaded JAR* com dependências isoladas para evitar conflitos de *classpath*) e monta o diretório `./dist/kit/` (além do arquivo `./dist/pingfederate-webauthn-integration-kit-1.0.0.zip`) contendo **3 artefatos**:
-
-1. `dist/kit/deploy/pingfederate-webauthn-adapter-1.0.0.jar`
-2. `dist/kit/template/webauthn.authn.template.html`
-3. `dist/kit/language-packs/webauthn-messages.properties`
-
----
-
-### 2.2. Destino Exato de Cada Arquivo no PingFederate
-
-Dentro da estrutura padrão `<PF_HOME>/server/default/` do PingFederate, cada arquivo deve ser posicionado no respectivo diretório:
+Dentro da estrutura padrão `<PF_HOME>/server/default/` do PingFederate, posicione os 3 artefatos gerados em `./dist/kit/` nos respectivos diretórios:
 
 | Arquivo do Kit | Instalação Tradicional (VM / Bare-metal) | Container Oficial (`pingidentity/pingfederate`) |
 | :--- | :--- | :--- |
 | `pingfederate-webauthn-adapter-1.0.0.jar` | `<PF_HOME>/server/default/deploy/` | `/opt/out/instance/server/default/deploy/` |
 | `webauthn.authn.template.html` | `<PF_HOME>/server/default/conf/template/` | `/opt/out/instance/server/default/conf/template/` |
+| `assets/css/webauthn.css` | `<PF_HOME>/server/default/conf/template/assets/css/` | `/opt/out/instance/server/default/conf/template/assets/css/` |
+| `assets/scripts/webauthn.js` | `<PF_HOME>/server/default/conf/template/assets/scripts/` | `/opt/out/instance/server/default/conf/template/assets/scripts/` |
 | `webauthn-messages.properties` | `<PF_HOME>/server/default/conf/language-packs/` | `/opt/out/instance/server/default/conf/language-packs/` |
 
 > **⚠️ Regras Importantes para Ambientes em Cluster (`Admin` + `Engines`):**
@@ -103,7 +27,7 @@ Dentro da estrutura padrão `<PF_HOME>/server/default/` do PingFederate, cada ar
 
 ---
 
-### 2.3. Formas de Instalação por Tipo de Ambiente
+### 1.2. Formas de Instalação por Tipo de Ambiente
 
 #### Opção A — Instalação em Servidor Tradicional / VM
 
@@ -111,7 +35,10 @@ Dentro da estrutura padrão `<PF_HOME>/server/default/` do PingFederate, cada ar
 PF_HOME="/opt/pingfederate"
 
 cp ./dist/kit/deploy/pingfederate-webauthn-adapter-1.0.0.jar "${PF_HOME}/server/default/deploy/"
+mkdir -p "${PF_HOME}/server/default/conf/template/assets/css" "${PF_HOME}/server/default/conf/template/assets/scripts"
 cp ./dist/kit/template/webauthn.authn.template.html "${PF_HOME}/server/default/conf/template/"
+cp ./dist/kit/template/assets/css/webauthn.css "${PF_HOME}/server/default/conf/template/assets/css/"
+cp ./dist/kit/template/assets/scripts/webauthn.js "${PF_HOME}/server/default/conf/template/assets/scripts/"
 cp ./dist/kit/language-packs/webauthn-messages.properties "${PF_HOME}/server/default/conf/language-packs/"
 
 # Reinicie o servico do PingFederate em todos os nos (Admin e Engines)
@@ -156,14 +83,17 @@ server-profiles/
                 │   └── pingfederate-webauthn-adapter-1.0.0.jar
                 └── conf/
                     ├── template/
-                    │   └── webauthn.authn.template.html
+                    │   ├── webauthn.authn.template.html
+                    │   └── assets/
+                    │       ├── css/webauthn.css
+                    │       └── scripts/webauthn.js
                     └── language-packs/
                         └── webauthn-messages.properties
 ```
 
 ---
 
-## Parte 3: Como Configurar no PingFederate (Console Web Passo a Passo)
+## Parte 2: Como Configurar no PingFederate (Console Web Passo a Passo)
 
 Acesse a Console Administrativa do PingFederate (`https://<PF_ADMIN_HOST>/pingfederate/app`).
 
@@ -209,6 +139,7 @@ Caso o seu diretório LDAP já esteja cadastrado em **`System` $\rightarrow$ `Da
    | **Passkey / Resident Key Requirement** | `Preferred (Passkey quando suportado)` | Solicita criação de Passkey residente quando suportado (`Required` força credencial *discoverable*). |
    | **Allow Self-Registration on First Login** | ✅ Marcado | Permite que usuários sem chave cadastrada registrem sua primeira Passkey durante o fluxo de login. |
    | **Allow Passwordless Passkey Login** | ✅ Marcado | Habilita o botão *"Entrar direto com Passkey"* quando nenhum usuário vier encadeado de um adapter anterior. |
+   | **Allow Clear Passkeys Button (Lab/Self-Service Reset)** | ⬜ Desmarcado (✅ em Lab) | Exibe o botão *"Limpar Passkeys Cadastradas"* na tela de autenticação para remover as chaves do usuário atual e permitir novo registro. |
    | **Use In-Memory Credential Store** | ⬜ Desmarcado | Mantenha **desmarcado** em ambientes reais/clusters para persistir no LDAP. Marque apenas em testes isolados de nó único sem LDAP. |
    | **HTML Template Name** | `webauthn.authn.template.html` | Nome do template Velocity instalado em `server/default/conf/template/`. |
 
@@ -276,7 +207,7 @@ Policy: Passwordless WebAuthn Policy
 
 ---
 
-## Parte 4: Automação via Admin REST API
+## Parte 3: Automação via Admin REST API
 
 Para provisionar a instância do adapter via automação/CI-CD em vez da Console Web, edite os placeholders em `./examples/webauthn-idp-adapter.local.json` (ou substitua com `envsubst`) e envie para a Admin API do PingFederate:
 
@@ -308,7 +239,7 @@ curl -k -sS -X POST \
 
 ---
 
-## Parte 5: Validação no Navegador e Troubleshooting
+## Parte 4: Validação no Navegador e Troubleshooting
 
 ### Executando um Teste OAuth2 / OIDC
 Inicie um fluxo de autorização acessando o PingFederate Engine via **HTTPS** exatamente pelo domínio configurado no `rpId`:

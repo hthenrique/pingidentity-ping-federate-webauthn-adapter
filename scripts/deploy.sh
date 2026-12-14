@@ -71,6 +71,8 @@ DEPLOY_LANGUAGE_PACK="${DEPLOY_LANGUAGE_PACK:-true}"
 
 JAR_FILE="${KIT_DIR}/deploy/pingfederate-webauthn-adapter-1.0.0.jar"
 TEMPLATE_FILE="${KIT_DIR}/template/webauthn.authn.template.html"
+CSS_FILE="${KIT_DIR}/template/assets/css/webauthn.css"
+JS_FILE="${KIT_DIR}/template/assets/scripts/webauthn.js"
 LANG_FILE="${KIT_DIR}/language-packs/webauthn-messages.properties"
 
 require_var "DEPLOY_MODE"
@@ -95,10 +97,14 @@ deploy_local() {
   local lang_dir="${base_dir}/conf/language-packs"
 
   log "Iniciando deploy local em ${base_dir}..."
-  run_cmd mkdir -p "${deploy_dir}" "${template_dir}" "${lang_dir}"
+  run_cmd mkdir -p "${deploy_dir}" "${template_dir}/assets/css" "${template_dir}/assets/scripts" "${lang_dir}"
 
   [[ "${DEPLOY_JAR}" == "true" ]] && run_cmd cp -f "${JAR_FILE}" "${deploy_dir}/"
-  [[ "${DEPLOY_TEMPLATE}" == "true" ]] && run_cmd cp -f "${TEMPLATE_FILE}" "${template_dir}/"
+  if [[ "${DEPLOY_TEMPLATE}" == "true" ]]; then
+    run_cmd cp -f "${TEMPLATE_FILE}" "${template_dir}/"
+    [[ -f "${CSS_FILE}" ]] && run_cmd cp -f "${CSS_FILE}" "${template_dir}/assets/css/"
+    [[ -f "${JS_FILE}" ]] && run_cmd cp -f "${JS_FILE}" "${template_dir}/assets/scripts/"
+  fi
   [[ "${DEPLOY_LANGUAGE_PACK}" == "true" ]] && run_cmd cp -f "${LANG_FILE}" "${lang_dir}/"
 
   if [[ -n "${PF_RESTART_CMD:-}" ]]; then
@@ -138,10 +144,14 @@ deploy_ssh() {
     fi
 
     log "Iniciando deploy via SSH em ${target}:${base_dir}..."
-    run_cmd ssh "${ssh_opts[@]}" "${target}" "mkdir -p '${deploy_dir}' '${template_dir}' '${lang_dir}'"
+    run_cmd ssh "${ssh_opts[@]}" "${target}" "mkdir -p '${deploy_dir}' '${template_dir}/assets/css' '${template_dir}/assets/scripts' '${lang_dir}'"
 
     [[ "${DEPLOY_JAR}" == "true" ]] && run_cmd scp "${scp_opts[@]}" "${JAR_FILE}" "${target}:${deploy_dir}/"
-    [[ "${DEPLOY_TEMPLATE}" == "true" ]] && run_cmd scp "${scp_opts[@]}" "${TEMPLATE_FILE}" "${target}:${template_dir}/"
+    if [[ "${DEPLOY_TEMPLATE}" == "true" ]]; then
+      run_cmd scp "${scp_opts[@]}" "${TEMPLATE_FILE}" "${target}:${template_dir}/"
+      [[ -f "${CSS_FILE}" ]] && run_cmd scp "${scp_opts[@]}" "${CSS_FILE}" "${target}:${template_dir}/assets/css/"
+      [[ -f "${JS_FILE}" ]] && run_cmd scp "${scp_opts[@]}" "${JS_FILE}" "${target}:${template_dir}/assets/scripts/"
+    fi
     [[ "${DEPLOY_LANGUAGE_PACK}" == "true" ]] && run_cmd scp "${scp_opts[@]}" "${LANG_FILE}" "${target}:${lang_dir}/"
 
     if [[ -n "${PF_RESTART_CMD:-}" ]]; then
@@ -194,7 +204,12 @@ deploy_k8s() {
     [[ -z "${pod}" ]] && continue
     log "Copiando artefatos para o pod ${PF_K8S_NAMESPACE}/${pod}..."
     [[ "${DEPLOY_JAR}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${JAR_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${deploy_dir}/pingfederate-webauthn-adapter-1.0.0.jar"
-    [[ "${DEPLOY_TEMPLATE}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${TEMPLATE_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${template_dir}/webauthn.authn.template.html"
+    if [[ "${DEPLOY_TEMPLATE}" == "true" ]]; then
+      run_cmd "${kctl[@]}" exec -n "${PF_K8S_NAMESPACE}" "${cp_container_args[@]}" "${pod}" -- mkdir -p "${template_dir}/assets/css" "${template_dir}/assets/scripts"
+      run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${TEMPLATE_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${template_dir}/webauthn.authn.template.html"
+      [[ -f "${CSS_FILE}" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${CSS_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${template_dir}/assets/css/webauthn.css"
+      [[ -f "${JS_FILE}" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${JS_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${template_dir}/assets/scripts/webauthn.js"
+    fi
     [[ "${DEPLOY_LANGUAGE_PACK}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${LANG_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${lang_dir}/webauthn-messages.properties"
 
     for extra_home in "${extra_homes[@]}"; do
@@ -202,9 +217,13 @@ deploy_k8s() {
       local extra_base="${extra_home%/}/server/${PF_SERVER_PROFILE}"
       if [[ "${DRY_RUN}" == "true" ]] || "${kctl[@]}" exec -n "${PF_K8S_NAMESPACE}" "${cp_container_args[@]}" "${pod}" -- test -d "${extra_home%/}" 2>/dev/null; then
         log "Sincronizando artefatos em ${extra_base} no pod ${PF_K8S_NAMESPACE}/${pod}..."
-        run_cmd "${kctl[@]}" exec -n "${PF_K8S_NAMESPACE}" "${cp_container_args[@]}" "${pod}" -- mkdir -p "${extra_base}/deploy" "${extra_base}/conf/template" "${extra_base}/conf/language-packs"
+        run_cmd "${kctl[@]}" exec -n "${PF_K8S_NAMESPACE}" "${cp_container_args[@]}" "${pod}" -- mkdir -p "${extra_base}/deploy" "${extra_base}/conf/template/assets/css" "${extra_base}/conf/template/assets/scripts" "${extra_base}/conf/language-packs"
         [[ "${DEPLOY_JAR}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${JAR_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/deploy/pingfederate-webauthn-adapter-1.0.0.jar"
-        [[ "${DEPLOY_TEMPLATE}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${TEMPLATE_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/template/webauthn.authn.template.html"
+        if [[ "${DEPLOY_TEMPLATE}" == "true" ]]; then
+          run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${TEMPLATE_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/template/webauthn.authn.template.html"
+          [[ -f "${CSS_FILE}" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${CSS_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/template/assets/css/webauthn.css"
+          [[ -f "${JS_FILE}" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${JS_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/template/assets/scripts/webauthn.js"
+        fi
         [[ "${DEPLOY_LANGUAGE_PACK}" == "true" ]] && run_cmd "${kctl[@]}" cp "${cp_container_args[@]}" "${LANG_FILE}" "${PF_K8S_NAMESPACE}/${pod}:${extra_base}/conf/language-packs/webauthn-messages.properties"
       fi
     done

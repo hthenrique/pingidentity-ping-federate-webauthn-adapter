@@ -12,6 +12,7 @@
     <description>Custom IdP Authentication Adapter (FIDO2 / WebAuthn / Passkeys) 100% local para PingFederate integrado ao PingDirectory, sem Ping AIC ou nuvem.</description>
 
     <properties>
+        <!-- Java 17 alinhado ao runtime suportado pelo PingFederate (12.x / 2506) -->
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
@@ -21,6 +22,8 @@
         <slf4j.version>1.7.36</slf4j.version>
     </properties>
 
+    <!-- Trava versoes transitivas do motor WebAuthn (Jackson, CBOR e HttpClient5)
+         para evitar conflitos durante o shading e garantir compatibilidade FIDO2 -->
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -59,7 +62,9 @@
     </dependencyManagement>
 
     <dependencies>
-        <!-- PingFederate Server SDK (fornecido pelo container PingFederate em runtime) -->
+        <!-- PingFederate Server SDK (fornecido pelo container PingFederate em runtime).
+             Expoe IdpAuthenticationAdapterV2, TransactionalStateSupport, TemplateRendererUtil,
+             DataSourceAccessor e TrustedCAAccessor; scope=system evita empacota-lo no JAR final. -->
         <dependency>
             <groupId>com.pingidentity</groupId>
             <artifactId>pingfederate-sdk</artifactId>
@@ -68,6 +73,7 @@
             <systemPath>${project.basedir}/libs/pingfederate-sdk.jar</systemPath>
         </dependency>
 
+        <!-- Commons Logging fornecido pelo runtime do PingFederate (usado para logs do adapter) -->
         <dependency>
             <groupId>commons-logging</groupId>
             <artifactId>commons-logging</artifactId>
@@ -76,7 +82,7 @@
             <systemPath>${project.basedir}/libs/commons-logging.jar</systemPath>
         </dependency>
 
-        <!-- Servlet API fornecida pelo Jetty interno do PingFederate -->
+        <!-- Servlet API fornecida pelo Jetty interno do PingFederate (provided para nao duplicar no JAR) -->
         <dependency>
             <groupId>javax.servlet</groupId>
             <artifactId>javax.servlet-api</artifactId>
@@ -84,14 +90,15 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- Motor criptografico oficial FIDO2 / WebAuthn da Yubico -->
+        <!-- Motor criptografico oficial FIDO2 / WebAuthn da Yubico (executa 100% local na JVM do PingFederate,
+             validando desafios, rpId, origens HTTPS, chaves COSE/CBOR e signatureCount) -->
         <dependency>
             <groupId>com.yubico</groupId>
             <artifactId>webauthn-server-core</artifactId>
             <version>${yubico.webauthn.version}</version>
         </dependency>
 
-        <!-- Alinha Jackson para serializacao segura -->
+        <!-- Jackson para serializacao JSON dos desafios WebAuthn e dos registros StoredWebAuthnCredential -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
@@ -108,7 +115,8 @@
             <version>${jackson.version}</version>
         </dependency>
 
-        <!-- SDK LDAP oficial da Ping Identity / UnboundID (filtros parametrizados anti-LDAP Injection) -->
+        <!-- SDK LDAP oficial da Ping Identity / UnboundID para ler/gravar Passkeys no PingDirectory
+             com filtros parametrizados anti-LDAP Injection (sera relocado pelo shade para evitar conflito) -->
         <dependency>
             <groupId>com.unboundid</groupId>
             <artifactId>unboundid-ldapsdk</artifactId>
@@ -147,7 +155,9 @@
                 <version>3.2.5</version>
             </plugin>
 
-            <!-- Empacota um fat-jar isolado (relocated) pronto para server/default/deploy/ -->
+            <!-- Empacota um fat-jar isolado (relocated) pronto para server/default/deploy/.
+                 Fundamental para o WebAuthn rodar dentro do PingFederate sem conflitos de classpath
+                 com as versoes de Jackson, Guava, CBOR, UnboundID e HttpClient ja existentes no servidor. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
@@ -160,6 +170,7 @@
                         </goals>
                         <configuration>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <!-- Remove assinaturas de JARs terceiros e module-info para nao quebrar o carregamento no PingFederate -->
                             <filters>
                                 <filter>
                                     <artifact>*:*</artifact>
@@ -172,9 +183,12 @@
                                     </excludes>
                                 </filter>
                             </filters>
+                            <!-- Preserva arquivos META-INF/services (SPIs usados pelo Jackson e pela biblioteca Yubico) -->
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
+                            <!-- Isola pacotes das dependencias sob io.pingfederate.webauthn.shaded.* para evitar
+                                 NoSuchMethodError / LinkageError contra as bibliotecas nativas do PingFederate -->
                             <relocations>
                                 <relocation>
                                     <pattern>com.fasterxml.jackson</pattern>
